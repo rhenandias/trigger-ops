@@ -125,6 +125,8 @@ const DEFAULT_CATEGORIES = [
   "Geral",
 ];
 
+type RequiredFieldKey = "name" | "slug" | "aiProviderId";
+
 function slugify(text: string): string {
   return text
     .normalize("NFD")
@@ -200,8 +202,14 @@ export function AutomationsPage() {
     type: "ok" | "error";
     text: string;
   } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<RequiredFieldKey, string>>
+  >({});
   const [isDraggingOverEditor, setIsDraggingOverEditor] = useState(false);
 
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const slugInputRef = useRef<HTMLInputElement | null>(null);
+  const providerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -460,49 +468,20 @@ export function AutomationsPage() {
     );
   }, [codeRepos, repoSearch]);
 
-  const openCreate = () => {
-    const defaultProvider = providers.find((p) => p.isEnabled) || providers[0];
-    setEditing(null);
-    setEditorTab("general");
-    setSlug("");
-    setSlugTouched(false);
-    setName("");
-    setCategory("Infraestrutura");
-    setDescription("");
-    setExecutionMode("AI_PROMPT");
-    setScriptContent(
-      '#!/usr/bin/env bash\nset -euo pipefail\necho "Execução concluída"\n',
-    );
-    setPromptTemplate("");
-    setTimeoutSec("300");
-    setAiProviderId(defaultProvider?.id ?? "none");
-    setAiModel("default");
-    setAiEffort("default");
-    setSelectedCredIds([]);
-    setSelectedChannelIds([]);
-    setRepositoryAccessMode("NONE");
-    setDefaultRepositoryPermission("READ_ONLY");
-    setSelectedRepoBindings({});
-    setCredSearch("");
-    setChannelSearch("");
-    setRepoSearch("");
-    setArtifactsEnabled(false);
-    setArtifactsPublicByDefault(false);
-    setCronEnabled(false);
-    setCronExpression("0 8 * * 1-5");
-    setCronTimezone("America/Sao_Paulo");
-    setWebhookEnabled(false);
-    setWebhookSlug("");
-    setWebhookSecret("");
-    setWebhookFilterPath("");
-    setWebhookFilterEquals("");
-    setModalMsg(null);
-    setEditorOpen(true);
+  const clearFieldErrors = (...keys: RequiredFieldKey[]) => {
+    setFieldErrors((prev) => {
+      const hasAny = keys.some((k) => k in prev);
+      if (!hasAny) return prev;
+      const next = { ...prev };
+      for (const k of keys) {
+        delete next[k];
+      }
+      return next;
+    });
   };
 
-  const openEdit = (card: AutomationItem) => {
+  const syncFormWithCard = (card: AutomationItem) => {
     setEditing(card);
-    setEditorTab("general");
     setSlug(card.slug);
     setSlugTouched(true);
     setName(card.name);
@@ -530,9 +509,6 @@ export function AutomationsPage() {
       repoMap[b.repositoryId] = b.permission || "READ_ONLY";
     }
     setSelectedRepoBindings(repoMap);
-    setCredSearch("");
-    setChannelSearch("");
-    setRepoSearch("");
     setArtifactsEnabled(Boolean(card.artifactsEnabled));
     setArtifactsPublicByDefault(
       Boolean(card.artifactsEnabled && card.artifactsPublicByDefault),
@@ -550,14 +526,70 @@ export function AutomationsPage() {
         ? String(card.webhookFilterExpr.equals)
         : "",
     );
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    setEditorTab("general");
+    setSlug("");
+    setSlugTouched(false);
+    setName("");
+    setCategory("Infraestrutura");
+    setDescription("");
+    setExecutionMode("AI_PROMPT");
+    setScriptContent(
+      '#!/usr/bin/env bash\nset -euo pipefail\necho "Execução concluída"\n',
+    );
+    setPromptTemplate("");
+    setTimeoutSec("300");
+    setAiProviderId("none");
+    setAiModel("default");
+    setAiEffort("default");
+    setSelectedCredIds([]);
+    setSelectedChannelIds([]);
+    setRepositoryAccessMode("NONE");
+    setDefaultRepositoryPermission("READ_ONLY");
+    setSelectedRepoBindings({});
+    setCredSearch("");
+    setChannelSearch("");
+    setRepoSearch("");
+    setArtifactsEnabled(false);
+    setArtifactsPublicByDefault(false);
+    setCronEnabled(false);
+    setCronExpression("0 8 * * 1-5");
+    setCronTimezone("America/Sao_Paulo");
+    setWebhookEnabled(false);
+    setWebhookSlug("");
+    setWebhookSecret("");
+    setWebhookFilterPath("");
+    setWebhookFilterEquals("");
+    setFieldErrors({});
+    setModalMsg(null);
+    setEditorOpen(true);
+  };
+
+  const openEdit = (card: AutomationItem) => {
+    syncFormWithCard(card);
+    setEditorTab("general");
+    setCredSearch("");
+    setChannelSearch("");
+    setRepoSearch("");
+    setFieldErrors({});
     setModalMsg(null);
     setEditorOpen(true);
   };
 
   const handleNameChange = (nextName: string) => {
     setName(nextName);
+    if (nextName.trim().length >= 2) {
+      clearFieldErrors("name");
+    }
     if (!editing && !slugTouched) {
-      setSlug(slugify(nextName));
+      const generatedSlug = slugify(nextName);
+      setSlug(generatedSlug);
+      if (generatedSlug.length >= 2) {
+        clearFieldErrors("slug");
+      }
     }
   };
 
@@ -607,9 +639,56 @@ export function AutomationsPage() {
     e.preventDefault();
     setModalMsg(null);
 
+    const trimmedName = name.trim();
+    const trimmedSlug = slug.trim().toLowerCase();
     const isScript = executionMode === "SCRIPT_ONLY";
+
+    const nextErrors: Partial<Record<RequiredFieldKey, string>> = {};
+
+    if (!trimmedName) {
+      nextErrors.name = "Informe o nome da automação.";
+    } else if (trimmedName.length < 2) {
+      nextErrors.name = "O nome deve ter pelo menos 2 caracteres.";
+    }
+
+    if (!trimmedSlug) {
+      nextErrors.slug = "Informe o slug único da automação.";
+    } else if (trimmedSlug.length < 2) {
+      nextErrors.slug = "O slug deve ter pelo menos 2 caracteres.";
+    } else if (!/^[a-z0-9-]+$/.test(trimmedSlug)) {
+      nextErrors.slug =
+        "O slug deve conter apenas letras minúsculas, números e hífens.";
+    }
+
+    if (!isScript && (!aiProviderId || aiProviderId === "none")) {
+      nextErrors.aiProviderId = "Selecione um provedor de IA.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+
+      if (nextErrors.name || nextErrors.slug) {
+        setEditorTab("general");
+        requestAnimationFrame(() => {
+          if (nextErrors.name) {
+            nameInputRef.current?.focus();
+          } else {
+            slugInputRef.current?.focus();
+          }
+        });
+      } else if (nextErrors.aiProviderId) {
+        setEditorTab("provider");
+        requestAnimationFrame(() => {
+          providerTriggerRef.current?.focus();
+        });
+      }
+      return;
+    }
+
+    setFieldErrors({});
+
     const effectiveWebhookSlug = webhookEnabled
-      ? (webhookSlug.trim() || slug.trim()).toLowerCase()
+      ? (webhookSlug.trim() || trimmedSlug).toLowerCase()
       : webhookSlug.trim().toLowerCase() || null;
 
     const webhookFilterExpr =
@@ -621,8 +700,8 @@ export function AutomationsPage() {
         : null;
 
     const payload = {
-      slug: slug.trim().toLowerCase(),
-      name: name.trim(),
+      slug: trimmedSlug,
+      name: trimmedName,
       category: category.trim() || "Geral",
       description: description.trim(),
       executionMode,
@@ -646,7 +725,7 @@ export function AutomationsPage() {
               }),
             )
           : [],
-      tagFilters: [],
+      tagFilters: editing?.tagFilters ?? [],
       artifactsEnabled,
       artifactsPublicByDefault: artifactsEnabled ? artifactsPublicByDefault : false,
       cronEnabled,
@@ -663,10 +742,10 @@ export function AutomationsPage() {
       if (editing) {
         const updated = await api.updateAutomation(editing.id, payload);
         await loadAll();
-        setEditing(updated);
+        syncFormWithCard(updated);
         setModalMsg({ type: "ok", text: "Automação atualizada com sucesso." });
       } else {
-        await api.createAutomation({ ...payload, slug: slug.trim().toLowerCase() });
+        await api.createAutomation(payload);
         setEditorOpen(false);
         await loadAll();
       }
@@ -1175,7 +1254,7 @@ export function AutomationsPage() {
       {/* Modal Criar / Editar / Detalhes do Card */}
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl">
-          <form onSubmit={handleSave}>
+          <form onSubmit={handleSave} noValidate>
             <DialogHeader>
               <div className="flex items-center justify-between gap-2 pr-6">
                 <div className="flex items-center gap-2">
@@ -1214,6 +1293,7 @@ export function AutomationsPage() {
 
             {modalMsg && (
               <Alert
+                role={modalMsg.type === "error" ? "alert" : "status"}
                 variant={modalMsg.type === "error" ? "destructive" : "default"}
                 className="mt-3"
               >
@@ -1231,11 +1311,28 @@ export function AutomationsPage() {
               className="my-4"
             >
               <TabsList className="grid w-full grid-cols-5">
-                <TabsTrigger value="general">Geral</TabsTrigger>
+                <TabsTrigger value="general" className="gap-1.5">
+                  <span>Geral</span>
+                  {Boolean(fieldErrors.name || fieldErrors.slug) && (
+                    <span
+                      aria-hidden="true"
+                      className="size-2 rounded-full bg-destructive"
+                    />
+                  )}
+                </TabsTrigger>
                 <TabsTrigger value="code">
                   {executionMode === "SCRIPT_ONLY" ? "Script Bash" : "Prompt"}
                 </TabsTrigger>
-                <TabsTrigger value="provider">Provedor</TabsTrigger>
+                <TabsTrigger value="provider" className="gap-1.5">
+                  <span>Provedor</span>
+                  {executionMode !== "SCRIPT_ONLY" &&
+                    Boolean(fieldErrors.aiProviderId) && (
+                      <span
+                        aria-hidden="true"
+                        className="size-2 rounded-full bg-destructive"
+                      />
+                    )}
+                </TabsTrigger>
                 <TabsTrigger value="resources">Recursos</TabsTrigger>
                 <TabsTrigger value="triggers">Gatilhos</TabsTrigger>
               </TabsList>
@@ -1244,29 +1341,75 @@ export function AutomationsPage() {
               <TabsContent value="general" className="mt-4 space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="card-name">Nome</Label>
+                    <Label htmlFor="card-name">
+                      Nome{" "}
+                      <span aria-hidden="true" className="text-destructive">
+                        *
+                      </span>
+                    </Label>
                     <Input
+                      ref={nameInputRef}
                       id="card-name"
+                      name="name"
                       placeholder="Ex: Varredura SSH (RAM e Disco)"
                       value={name}
                       onChange={(e) => handleNameChange(e.target.value)}
                       disabled={!canEdit}
-                      required
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.name)}
+                      aria-describedby={
+                        fieldErrors.name ? "card-name-error" : undefined
+                      }
                     />
+                    {fieldErrors.name && (
+                      <p
+                        id="card-name-error"
+                        className="text-xs text-destructive"
+                      >
+                        {fieldErrors.name}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="card-slug">Slug único</Label>
+                    <Label htmlFor="card-slug">
+                      Slug único{" "}
+                      <span aria-hidden="true" className="text-destructive">
+                        *
+                      </span>
+                    </Label>
                     <Input
+                      ref={slugInputRef}
                       id="card-slug"
+                      name="slug"
                       placeholder="Ex: ssh-health-scan"
                       value={slug}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       onChange={(e) => {
+                        const nextSlug = e.target.value;
                         setSlugTouched(true);
-                        setSlug(e.target.value);
+                        setSlug(nextSlug);
+                        const trimmed = nextSlug.trim().toLowerCase();
+                        if (trimmed.length >= 2 && /^[a-z0-9-]+$/.test(trimmed)) {
+                          clearFieldErrors("slug");
+                        }
                       }}
                       disabled={!canEdit}
-                      required
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.slug)}
+                      aria-describedby={
+                        fieldErrors.slug ? "card-slug-error" : undefined
+                      }
                     />
+                    {fieldErrors.slug && (
+                      <p
+                        id="card-slug-error"
+                        className="text-xs text-destructive"
+                      >
+                        {fieldErrors.slug}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1285,7 +1428,13 @@ export function AutomationsPage() {
                     <Select
                       value={executionMode}
                       onValueChange={(val) => {
-                        if (val) setExecutionMode(val as ExecutionMode);
+                        if (val) {
+                          const nextMode = val as ExecutionMode;
+                          setExecutionMode(nextMode);
+                          if (nextMode === "SCRIPT_ONLY") {
+                            clearFieldErrors("aiProviderId");
+                          }
+                        }
                       }}
                       disabled={!canEdit}
                     >
@@ -1535,22 +1684,43 @@ export function AutomationsPage() {
                 {executionMode === "AI_PROMPT" ? (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                      <Label>Provedor de IA</Label>
+                      <Label htmlFor="card-ai-provider">
+                        Provedor de IA{" "}
+                        <span aria-hidden="true" className="text-destructive">
+                          *
+                        </span>
+                      </Label>
                       <Select
                         value={aiProviderId}
                         onValueChange={(val) => {
-                          if (val) {
+                          if (val && val !== "none") {
                             setAiProviderId(val);
                             setAiModel("default");
+                            setAiEffort("default");
+                            clearFieldErrors("aiProviderId");
                           }
                         }}
                         disabled={!canEdit}
                       >
-                        <SelectTrigger className="w-full">
+                        <SelectTrigger
+                          ref={providerTriggerRef}
+                          id="card-ai-provider"
+                          aria-required="true"
+                          aria-invalid={Boolean(fieldErrors.aiProviderId)}
+                          aria-describedby={
+                            fieldErrors.aiProviderId
+                              ? "card-ai-provider-error"
+                              : undefined
+                          }
+                          className={cn(
+                            "w-full",
+                            !selectedProvider && "text-muted-foreground",
+                          )}
+                        >
                           <SelectValue>
                             {selectedProvider
                               ? selectedProvider.name
-                              : "Selecione um provedor"}
+                              : "Selecione um provedor..."}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
@@ -1561,6 +1731,14 @@ export function AutomationsPage() {
                           ))}
                         </SelectContent>
                       </Select>
+                      {fieldErrors.aiProviderId && (
+                        <p
+                          id="card-ai-provider-error"
+                          className="text-xs text-destructive"
+                        >
+                          {fieldErrors.aiProviderId}
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">
