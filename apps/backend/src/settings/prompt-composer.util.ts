@@ -135,6 +135,18 @@ export function buildChannelsPromptContext(channels: NotificationChannel[]): str
     lines.push(`- **${ch.name}** (tipo: ${ch.type}, slug: \`${ch.slug}\`)`);
   }
 
+  lines.push('');
+  lines.push('Regra de envio e supressão condicional (`$TRG_SKIP_NOTIFY_FILE`):');
+  lines.push(
+    '1. **Comportamento padrão:** os canais acima **sempre** são notificados automaticamente ao término da execução. Nunca suprima notificações por iniciativa própria.',
+  );
+  lines.push(
+    '2. **Quando suprimir:** **somente** se a `[Instrução do Usuário]` determinar explicitamente que os canais não devem ser notificados em determinado cenário (ex.: "notifique apenas em caso de falha", "se estiver tudo normal, não notifique no canal"), crie o arquivo apontado por `$TRG_SKIP_NOTIFY_FILE` antes de encerrar (ex.: `printf "Motivo curto da supressão\\n" > "$TRG_SKIP_NOTIFY_FILE"`).',
+  );
+  lines.push(
+    '3. **Resposta no painel:** mesmo quando criar `$TRG_SKIP_NOTIFY_FILE`, produza normalmente a sua resposta final completa — ela continuará salva para leitura no painel do Trigger Ops, apenas não será enviada aos canais.',
+  );
+
   return lines.join('\n');
 }
 

@@ -655,6 +655,10 @@ export function ExecutionDetailPage() {
                             <Badge variant="destructive" className="gap-1">
                               <XCircle className="size-3" /> Falha
                             </Badge>
+                          ) : d.status === 'SKIPPED' ? (
+                            <Badge variant="outline" className="gap-1 text-muted-foreground">
+                              <Ban className="size-3" /> Suprimido
+                            </Badge>
                           ) : (
                             <Badge variant="outline">{d.status}</Badge>
                           )}
@@ -665,7 +669,10 @@ export function ExecutionDetailPage() {
                         <TableCell className="text-xs text-muted-foreground">
                           {d.sentAt ? new Date(d.sentAt).toLocaleString('pt-BR') : '—'}
                         </TableCell>
-                        <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                        <TableCell
+                          className="max-w-xs truncate text-xs text-muted-foreground"
+                          title={d.errorMessage || 'Entregue com sucesso'}
+                        >
                           {d.errorMessage || 'Entregue com sucesso'}
                         </TableCell>
                         <TableCell className="text-right">
@@ -681,7 +688,7 @@ export function ExecutionDetailPage() {
                               ) : (
                                 <RefreshCw className="mr-1.5 size-3.5" />
                               )}
-                              Reenviar
+                              {d.status === 'SKIPPED' ? 'Enviar' : 'Reenviar'}
                             </Button>
                           )}
                         </TableCell>

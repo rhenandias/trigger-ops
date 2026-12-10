@@ -52,6 +52,7 @@ const BASH_SYSTEM_VARS = [
   { label: 'Hosts SSH (JSON)', token: '"$TRG_SSH_HOSTS_JSON"', hint: 'Lista JSON de hosts SSH' },
   { label: 'Repositórios (JSON)', token: '"$TRG_REPOS_JSON"', hint: 'Lista JSON de repositórios vinculados' },
   { label: 'Diretório da execução', token: '"$TRG_RUN_DIR"', hint: 'Workspace temporário isolado' },
+  { label: 'Suprimir notificações', token: '"$TRG_SKIP_NOTIFY_FILE"', hint: 'Crie este arquivo para não notificar canais' },
   { label: 'Slug da Automação', token: '"$TRG_AUTOMATION_SLUG"', hint: 'Identificador desta automação' },
 ]
 
@@ -210,8 +211,8 @@ export function PromptContextPanel({
           )}
         </div>
 
-        {/* Variáveis de ambiente (modo Bash) */}
-        {mode === 'SCRIPT_ONLY' && (
+        {/* Variáveis de ambiente (modo Bash / Híbrido) */}
+        {(mode === 'SCRIPT_ONLY' || mode === 'HYBRID_SCRIPT_THEN_AI') && (
           <div className="space-y-1.5 border-t pt-2.5">
             <span className="flex items-center gap-1.5 text-xs font-medium">
               <Terminal className="size-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -307,6 +308,9 @@ export function PromptContextPanel({
                   </button>
                 )
               })}
+              <p className="pt-0.5 text-[10px] leading-snug text-muted-foreground">
+                Enviado automaticamente ao fim da execução. Você pode instruir no prompt quando não notificar os canais.
+              </p>
             </div>
           )}
         </div>

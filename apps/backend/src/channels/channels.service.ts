@@ -296,6 +296,7 @@ export class ChannelsService {
     automation: Automation,
     onLogLine?: (line: string) => void,
     artifactsOverride?: ExecutionArtifact[],
+    options?: { skipAll?: boolean; skipReason?: string },
   ): Promise<void> {
     const bindings = automation.channels ?? [];
     if (bindings.length === 0) return;
@@ -303,6 +304,23 @@ export class ChannelsService {
     for (const binding of bindings) {
       const channel = binding.channel;
       if (!channel || !channel.isEnabled) continue;
+
+      if (options?.skipAll) {
+        const detail = options.skipReason
+          ? `Notificação suprimida pela execução: ${options.skipReason}`
+          : 'Notificação suprimida pela execução ($TRG_SKIP_NOTIFY_FILE).';
+        const skipped = this.deliveriesRepo.create({
+          executionId: execution.id,
+          channelId: channel.id,
+          status: DeliveryStatus.SKIPPED,
+          httpStatus: null,
+          responsePayload: null,
+          errorMessage: detail,
+          sentAt: new Date(),
+        });
+        await this.deliveriesRepo.save(skipped);
+        continue;
+      }
 
       if (!this.shouldSend(binding.condition, execution.status)) {
         const skipped = this.deliveriesRepo.create({
