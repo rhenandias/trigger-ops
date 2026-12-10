@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Job } from 'bullmq';
 import { ChildProcess, spawn } from 'child_process';
-import { mkdir, rm, writeFile } from 'fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'fs/promises';
 import Redis from 'ioredis';
 import * as path from 'path';
 import { In, Repository } from 'typeorm';
@@ -129,6 +129,7 @@ export class ExecutionProcessor extends WorkerHost {
 
     const runDir = path.join('/tmp/runs', executionId);
     const artifactsDir = path.join(runDir, 'artifacts');
+    const skipNotifyFile = path.join(runDir, 'skip-notify');
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     if (automation.artifactsEnabled) {
       await mkdir(artifactsDir, { recursive: true, mode: 0o700 });
@@ -210,6 +211,7 @@ export class ExecutionProcessor extends WorkerHost {
         TRG_EXECUTION_ID: executionId,
         TRG_AUTOMATION_SLUG: automation.slug,
         TRG_RUN_DIR: runDir,
+        TRG_SKIP_NOTIFY_FILE: skipNotifyFile,
         ...(automation.artifactsEnabled ? { TRG_ARTIFACTS_DIR: artifactsDir } : {}),
       };
       const extraVars: Record<string, unknown> = { ...exec.inputArgs };
@@ -379,6 +381,30 @@ export class ExecutionProcessor extends WorkerHost {
         }
       }
 
+      // Verifica se a execução solicitou supressão explícita de notificações nos canais
+      let skipAllNotifications = false;
+      let skipNotifyReason: string | undefined;
+      if (exec.status !== ExecutionStatus.CANCELED) {
+        try {
+          const st = await stat(skipNotifyFile);
+          if (st.isFile()) {
+            skipAllNotifications = true;
+            const rawReason = await readFile(skipNotifyFile, 'utf8').catch(() => '');
+            const cleanedReason = sanitizeLine(rawReason).replace(/\s+/g, ' ').trim();
+            if (cleanedReason) {
+              skipNotifyReason = cleanedReason.slice(0, 280);
+            }
+            emitLine(
+              `[trigger-ops] Envio aos canais suprimido pela execução ($TRG_SKIP_NOTIFY_FILE)${
+                skipNotifyReason ? `: ${skipNotifyReason}` : '.'
+              }`,
+            );
+          }
+        } catch {
+          // Arquivo não criado — segue fluxo normal de entrega nos canais
+        }
+      }
+
       // Dispara notificações nos canais vinculados (Teams, Webhooks, etc.)
       try {
         await this.channelsService.deliverForExecution(
@@ -386,6 +412,9 @@ export class ExecutionProcessor extends WorkerHost {
           automation,
           emitLine,
           collectedArtifacts,
+          skipAllNotifications
+            ? { skipAll: true, skipReason: skipNotifyReason }
+            : undefined,
         );
         exec.rawLogs = logLines.join('\n');
         await this.executionsRepo.save(exec);
