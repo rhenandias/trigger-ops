@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   History,
@@ -9,6 +10,11 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from '@/components/data-list-toolbar'
+import { hasActiveFilters } from '@/lib/list-filters'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,7 +47,12 @@ import {
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/contexts/auth-context'
-import { api, type ExecutionStatus, type ExecutionSummary } from '@/lib/api'
+import {
+  api,
+  type AutomationItem,
+  type ExecutionStatus,
+  type ExecutionSummary,
+} from '@/lib/api'
 
 export function renderStatusBadge(status: ExecutionStatus) {
   switch (status) {
@@ -49,6 +60,12 @@ export function renderStatusBadge(status: ExecutionStatus) {
       return (
         <Badge variant="secondary" className="gap-1 text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 className="size-3" /> Sucesso
+        </Badge>
+      )
+    case 'ALERT':
+      return (
+        <Badge variant="secondary" className="gap-1 text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="size-3" /> Alerta
         </Badge>
       )
     case 'RUNNING':
@@ -83,14 +100,68 @@ export function ExecutionsPage() {
   const { user } = useAuth()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
   const [items, setItems] = useState<ExecutionSummary[]>([])
+  const [automations, setAutomations] = useState<AutomationItem[]>([])
   const [viewMode, setViewMode] = useViewMode('executions', 'table')
   const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
+
+  const filterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: 'status',
+        label: 'Status',
+        allLabel: 'Todos os status',
+        options: [
+          { value: 'SUCCESS', label: 'Sucesso' },
+          { value: 'ALERT', label: 'Alerta' },
+          { value: 'FAILED', label: 'Falha' },
+          { value: 'RUNNING', label: 'Executando' },
+          { value: 'QUEUED', label: 'Na fila' },
+          { value: 'CANCELED', label: 'Cancelada' },
+          { value: 'SKIPPED', label: 'Ignorada (0 tokens)' },
+        ],
+      },
+      {
+        key: 'triggerType',
+        label: 'Gatilho',
+        allLabel: 'Todos os gatilhos',
+        options: [
+          { value: 'MANUAL', label: 'Manual' },
+          { value: 'CRON', label: 'Agendamento (Cron)' },
+          { value: 'WEBHOOK', label: 'Webhook' },
+          { value: 'API', label: 'API' },
+        ],
+      },
+      {
+        key: 'automationId',
+        label: 'Automação',
+        allLabel: 'Todas as automações',
+        options: automations.map((auto) => ({
+          value: auto.id,
+          label: auto.name,
+        })),
+      },
+    ],
+    [automations],
+  )
 
   const load = async () => {
     setLoading(true)
     try {
-      const data = await api.listExecutions()
-      setItems(data)
+      const [execList, autoList] = await Promise.all([
+        api.listExecutions({
+          automationId: filterValues.automationId || undefined,
+          status: (filterValues.status as ExecutionStatus | undefined) || undefined,
+          triggerType: filterValues.triggerType || undefined,
+          search: search.trim() || undefined,
+        }),
+        automations.length === 0
+          ? api.listAutomations().catch(() => [])
+          : Promise.resolve(automations),
+      ])
+      setItems(execList)
+      if (automations.length === 0) setAutomations(autoList)
     } finally {
       setLoading(false)
     }
@@ -102,8 +173,13 @@ export function ExecutionsPage() {
   }
 
   useEffect(() => {
-    load()
-  }, [])
+    const timer = setTimeout(() => {
+      void load()
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [filterValues, search])
+
+  const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
 
   return (
     <div className="space-y-6">
@@ -116,12 +192,21 @@ export function ExecutionsPage() {
         </div>
         <div className="flex items-center gap-2">
           <ViewModeToggle value={viewMode} onChange={setViewMode} />
-          <Button variant="outline" size="sm" onClick={load}>
-            <RefreshCw className="mr-2 size-4" />
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <RefreshCw className={`mr-2 size-4 ${loading ? 'animate-spin' : ''}`} />
             Atualizar
           </Button>
         </div>
       </div>
+
+      <DataListToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por automação, slug ou ID..."
+        filters={filterDefinitions}
+        filterValues={filterValues}
+        onFilterValuesChange={setFilterValues}
+      />
 
       {viewMode === 'table' ? (
         <Card>
@@ -155,7 +240,9 @@ export function ExecutionsPage() {
                       colSpan={canEdit ? 7 : 6}
                       className="text-center text-sm text-muted-foreground"
                     >
-                      Nenhuma execução registrada ainda.
+                      {isFiltering
+                        ? 'Nenhuma execução encontrada para a busca ou filtros aplicados.'
+                        : 'Nenhuma execução registrada ainda.'}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -168,7 +255,14 @@ export function ExecutionsPage() {
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                           <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          <span>{item.automationName}</span>
+                          <div>
+                            <div>{item.automationName}</div>
+                            {item.automationSlug && (
+                              <div className="font-mono text-xs font-normal text-muted-foreground">
+                                {item.automationSlug}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell>{renderStatusBadge(item.status)}</TableCell>
@@ -230,7 +324,9 @@ export function ExecutionsPage() {
       ) : items.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            Nenhuma execução registrada ainda.
+            {isFiltering
+              ? 'Nenhuma execução encontrada para a busca ou filtros aplicados.'
+              : 'Nenhuma execução registrada ainda.'}
           </CardContent>
         </Card>
       ) : (
@@ -249,8 +345,11 @@ export function ExecutionsPage() {
                   </div>
                   {renderStatusBadge(item.status)}
                 </div>
-                <CardDescription className="text-xs">
-                  {new Date(item.createdAt).toLocaleString('pt-BR')}
+                <CardDescription className="space-y-0.5 text-xs">
+                  {item.automationSlug && (
+                    <div className="font-mono">{item.automationSlug}</div>
+                  )}
+                  <div>{new Date(item.createdAt).toLocaleString('pt-BR')}</div>
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2 text-xs text-muted-foreground">

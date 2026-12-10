@@ -19,6 +19,11 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react'
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from '@/components/data-list-toolbar'
+import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -186,6 +191,9 @@ export function RepositoriesPage() {
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null)
   const [syncingAll, setSyncingAll] = useState(false)
   const [repoSearch, setRepoSearch] = useState('')
+  const [repoFilters, setRepoFilters] = useState<Record<string, string>>({})
+  const [providerSearch, setProviderSearch] = useState('')
+  const [providerFilters, setProviderFilters] = useState<Record<string, string>>({})
 
   // Modais de detalhes (lista -> clica -> detalhes)
   const [detailRepoId, setDetailRepoId] = useState<string | null>(null)
@@ -265,16 +273,126 @@ export function RepositoriesPage() {
     [providers, detailProviderId],
   )
 
+  const repoFilterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: 'status',
+        label: 'Status',
+        allLabel: 'Todos os status',
+        options: [
+          { value: 'READY', label: 'Pronto' },
+          { value: 'SYNCING', label: 'Sincronizando' },
+          { value: 'CLONING', label: 'Clonando' },
+          { value: 'PENDING', label: 'Na fila' },
+          { value: 'ERROR', label: 'Erro' },
+        ],
+      },
+      {
+        key: 'visibility',
+        label: 'Visibilidade',
+        allLabel: 'Qualquer visibilidade',
+        options: [
+          { value: 'PRIVATE', label: 'Privado' },
+          { value: 'PUBLIC', label: 'Público' },
+        ],
+      },
+      {
+        key: 'providerId',
+        label: 'Provedor Git',
+        allLabel: 'Todos os provedores',
+        options: providers.map((p) => ({
+          value: p.id,
+          label: p.name,
+        })),
+      },
+    ],
+    [providers],
+  )
+
+  const providerFilterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: 'providerType',
+        label: 'Tipo',
+        allLabel: 'Todos os tipos',
+        options:
+          providerTypes.length > 0
+            ? providerTypes.map((pt) => ({ value: pt.type, label: pt.label }))
+            : [{ value: 'GITHUB_APP', label: 'GitHub App' }],
+      },
+      {
+        key: 'accountType',
+        label: 'Tipo de conta',
+        allLabel: 'Qualquer conta',
+        options: [
+          { value: 'Organization', label: 'Organização' },
+          { value: 'User', label: 'Usuário' },
+        ],
+      },
+    ],
+    [providerTypes],
+  )
+
   const filteredLocalRepos = useMemo(() => {
-    const q = repoSearch.trim().toLowerCase()
-    if (!q) return repos
-    return repos.filter(
-      (r) =>
-        r.fullName.toLowerCase().includes(q) ||
-        (r.language || '').toLowerCase().includes(q) ||
-        r.localPath.toLowerCase().includes(q),
-    )
-  }, [repos, repoSearch])
+    return repos.filter((r) => {
+      if (
+        !matchesSearchQuery(
+          repoSearch,
+          r.fullName,
+          r.name,
+          r.slug,
+          r.language,
+          r.localPath,
+          r.defaultBranch,
+        )
+      ) {
+        return false
+      }
+      if (repoFilters.status && r.status !== repoFilters.status) return false
+      if (repoFilters.visibility === 'PRIVATE' && !r.isPrivate) return false
+      if (repoFilters.visibility === 'PUBLIC' && r.isPrivate) return false
+      if (repoFilters.providerId && r.gitProviderId !== repoFilters.providerId) {
+        return false
+      }
+      return true
+    })
+  }, [repos, repoSearch, repoFilters])
+
+  const filteredProviders = useMemo(() => {
+    return providers.filter((prov) => {
+      const appSlug =
+        typeof prov.config?.appSlug === 'string' ? prov.config.appSlug : undefined
+      if (
+        !matchesSearchQuery(
+          providerSearch,
+          prov.name,
+          prov.accountLogin,
+          appSlug,
+          getProviderTypeLabel(prov.providerType, providerTypes),
+        )
+      ) {
+        return false
+      }
+      if (
+        providerFilters.providerType &&
+        prov.providerType !== providerFilters.providerType
+      ) {
+        return false
+      }
+      if (
+        providerFilters.accountType &&
+        (prov.accountType || '').toLowerCase() !==
+          providerFilters.accountType.toLowerCase()
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [providers, providerTypes, providerSearch, providerFilters])
+
+  const isFilteringProviders = Boolean(
+    providerSearch.trim() || hasActiveFilters(providerFilters),
+  )
 
   const filteredRemoteRepos = useMemo(() => {
     const q = remoteSearch.trim().toLowerCase()
@@ -621,28 +739,26 @@ export function RepositoriesPage() {
 
         {/* ABA 1: REPOSITÓRIOS */}
         <TabsContent value="repositories" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <FolderGit2 className="size-3.5" />
-                {summary.totalCount} repositório(s) ({summary.readyCount} pronto(s))
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <HardDrive className="size-3.5" />
-                {formatBytes(summary.totalDiskBytes)} em disco
-              </span>
-              <span className="font-mono text-[11px]">Base: {summary.baseDir}</span>
-            </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-              <Input
-                value={repoSearch}
-                onChange={(e) => setRepoSearch(e.target.value)}
-                placeholder="Filtrar repositórios..."
-                className="pl-8"
-              />
-            </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <FolderGit2 className="size-3.5" />
+              {summary.totalCount} repositório(s) ({summary.readyCount} pronto(s))
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <HardDrive className="size-3.5" />
+              {formatBytes(summary.totalDiskBytes)} em disco
+            </span>
+            <span className="font-mono text-[11px]">Base: {summary.baseDir}</span>
           </div>
+
+          <DataListToolbar
+            searchValue={repoSearch}
+            onSearchChange={setRepoSearch}
+            searchPlaceholder="Buscar por nome, slug ou caminho..."
+            filters={repoFilterDefinitions}
+            filterValues={repoFilters}
+            onFilterValuesChange={setRepoFilters}
+          />
 
           {reposViewMode === 'table' ? (
             <Card>
@@ -891,6 +1007,15 @@ export function RepositoriesPage() {
 
         {/* ABA 2: PROVEDORES GIT */}
         <TabsContent value="providers" className="space-y-4">
+          <DataListToolbar
+            searchValue={providerSearch}
+            onSearchChange={setProviderSearch}
+            searchPlaceholder="Buscar por nome, slug ou organização..."
+            filters={providerFilterDefinitions}
+            filterValues={providerFilters}
+            onFilterValuesChange={setProviderFilters}
+          />
+
           {providersViewMode === 'table' ? (
             <Card>
               <CardHeader>
@@ -918,14 +1043,16 @@ export function RepositoriesPage() {
                           <LoadingState compact />
                         </TableCell>
                       </TableRow>
-                    ) : providers.length === 0 ? (
+                    ) : filteredProviders.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                          Nenhum provedor Git conectado ainda. Clique em "Conectar Provedor".
+                          {isFilteringProviders && providers.length > 0
+                            ? 'Nenhum provedor Git encontrado para a busca ou filtros aplicados.'
+                            : 'Nenhum provedor Git conectado ainda. Clique em "Conectar Provedor".'}
                         </TableCell>
                       </TableRow>
                     ) : (
-                      providers.map((prov) => (
+                      filteredProviders.map((prov) => (
                         <TableRow
                           key={prov.id}
                           className="cursor-pointer hover:bg-muted/50"
@@ -1013,15 +1140,17 @@ export function RepositoriesPage() {
             </Card>
           ) : loading ? (
             <LoadingState />
-          ) : providers.length === 0 ? (
+          ) : filteredProviders.length === 0 ? (
             <Card>
               <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                Nenhum provedor Git conectado ainda. Clique em "Conectar Provedor".
+                {isFilteringProviders && providers.length > 0
+                  ? 'Nenhum provedor Git encontrado para a busca ou filtros aplicados.'
+                  : 'Nenhum provedor Git conectado ainda. Clique em "Conectar Provedor".'}
               </CardContent>
             </Card>
           ) : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {providers.map((prov) => (
+              {filteredProviders.map((prov) => (
                 <Card
                   key={prov.id}
                   className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"

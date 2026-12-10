@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -16,6 +16,11 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react'
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from '@/components/data-list-toolbar'
+import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -110,6 +115,8 @@ export function ProvidersPage() {
   const [scanning, setScanning] = useState(false)
   const [viewMode, setViewMode] = useViewMode('providers', 'table')
   const [pageError, setPageError] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
 
   // Modal de configuração, instalação/autenticação e teste
   const [activeProvider, setActiveProvider] = useState<AiProviderItem | null>(null)
@@ -452,6 +459,51 @@ export function ProvidersPage() {
     )
   }
 
+  const filterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: 'authStatus',
+        label: 'Status',
+        allLabel: 'Todos os status',
+        options: [
+          { value: 'AUTHENTICATED', label: 'Autenticado' },
+          { value: 'UNAUTHENTICATED', label: 'Não autenticado' },
+          { value: 'NOT_INSTALLED', label: 'Não instalado' },
+        ],
+      },
+    ],
+    [],
+  )
+
+  const filteredProviders = useMemo(() => {
+    return providers.filter((p) => {
+      if (
+        !matchesSearchQuery(
+          search,
+          p.name,
+          p.slug,
+          p.defaultModel,
+          p.driver,
+          p.status?.version,
+          p.status?.binaryPath,
+        )
+      ) {
+        return false
+      }
+      const authState = !p.status?.installed
+        ? 'NOT_INSTALLED'
+        : !p.status?.authenticated
+          ? 'UNAUTHENTICATED'
+          : 'AUTHENTICATED'
+      if (filterValues.authStatus && authState !== filterValues.authStatus) {
+        return false
+      }
+      return true
+    })
+  }, [providers, search, filterValues])
+
+  const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -482,10 +534,25 @@ export function ProvidersPage() {
         </Alert>
       )}
 
+      <DataListToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por nome, slug ou modelo..."
+        filters={filterDefinitions}
+        filterValues={filterValues}
+        onFilterValuesChange={setFilterValues}
+      />
+
       {viewMode === 'table' ? (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Agentes disponíveis ({providers.length})</CardTitle>
+            <CardTitle className="text-base">
+              Agentes disponíveis (
+              {filteredProviders.length === providers.length
+                ? providers.length
+                : `${filteredProviders.length} de ${providers.length}`}
+              )
+            </CardTitle>
             <CardDescription>
               Escolha quais CLIs deseja instalar no ambiente, conecte sua conta via terminal interativo e defina o modelo padrão.
             </CardDescription>
@@ -509,8 +576,16 @@ export function ProvidersPage() {
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
+                ) : filteredProviders.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                      {isFiltering
+                        ? 'Nenhum provedor de IA encontrado para a busca ou filtros aplicados.'
+                        : 'Nenhum provedor de IA disponível.'}
+                    </TableCell>
+                  </TableRow>
                 ) : (
-                  providers.map((p) => (
+                  filteredProviders.map((p) => (
                     <TableRow
                       key={p.id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -518,8 +593,13 @@ export function ProvidersPage() {
                     >
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
-                          <Bot className="size-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                          <span>{p.name}</span>
+                          <Bot className="size-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                          <div>
+                            <div>{p.name}</div>
+                            <div className="font-mono text-xs font-normal text-muted-foreground">
+                              {p.slug}
+                            </div>
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell>{renderProviderStatusBadge(p)}</TableCell>
@@ -545,9 +625,17 @@ export function ProvidersPage() {
         </Card>
       ) : loading ? (
         <LoadingState />
+      ) : filteredProviders.length === 0 ? (
+        <Card>
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            {isFiltering
+              ? 'Nenhum provedor de IA encontrado para a busca ou filtros aplicados.'
+              : 'Nenhum provedor de IA disponível.'}
+          </CardContent>
+        </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {providers.map((p) => (
+          {filteredProviders.map((p) => (
             <Card
               key={p.id}
               className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
@@ -555,9 +643,12 @@ export function ProvidersPage() {
             >
               <CardHeader className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Bot className="size-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                    <CardTitle className="text-base">{p.name}</CardTitle>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <Bot className="size-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                      <CardTitle className="text-base">{p.name}</CardTitle>
+                    </div>
+                    <div className="font-mono text-xs text-muted-foreground">{p.slug}</div>
                   </div>
                   {renderProviderStatusBadge(p)}
                 </div>

@@ -23,6 +23,11 @@ import {
 } from "lucide-react";
 import { CategoryCombobox } from "@/components/category-combobox";
 import { CronScheduleBuilder } from "@/components/cron-schedule-builder";
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from "@/components/data-list-toolbar";
+import { matchesSearchQuery } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
 import { PromptContextPanel } from "@/components/prompt-context-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -143,6 +148,8 @@ export function AutomationsPage() {
   const [codeRepos, setCodeRepos] = useState<CodeRepositoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [listSearch, setListSearch] = useState("");
+  const [listFilters, setListFilters] = useState<Record<string, string>>({});
 
   // Modal Criar / Editar / Visualizar
   const [editorOpen, setEditorOpen] = useState(false);
@@ -245,6 +252,106 @@ export function AutomationsPage() {
   useEffect(() => {
     loadAll();
   }, []);
+
+  const listCategoryOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const card of cards) {
+      const trimmed = card.category?.trim();
+      if (trimmed) map.set(trimmed.toLowerCase(), trimmed);
+    }
+    if (map.size === 0) {
+      for (const cat of DEFAULT_CATEGORIES) {
+        map.set(cat.toLowerCase(), cat);
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => a.localeCompare(b, "pt-BR"))
+      .map((cat) => ({ value: cat, label: cat }));
+  }, [cards]);
+
+  const listFilterDefinitions = useMemo<FilterFieldDefinition[]>(() => {
+    const modeOptions = [
+      { value: "AI_PROMPT", label: MODE_LABELS.AI_PROMPT },
+      { value: "SCRIPT_ONLY", label: MODE_LABELS.SCRIPT_ONLY },
+    ];
+    if (cards.some((c) => c.executionMode === "HYBRID_SCRIPT_THEN_AI")) {
+      modeOptions.push({
+        value: "HYBRID_SCRIPT_THEN_AI",
+        label: MODE_LABELS.HYBRID_SCRIPT_THEN_AI,
+      });
+    }
+    return [
+      {
+        key: "category",
+        label: "Categoria",
+        allLabel: "Todas as categorias",
+        options: listCategoryOptions,
+      },
+      {
+        key: "executionMode",
+        label: "Modo",
+        allLabel: "Todos os modos",
+        options: modeOptions,
+      },
+      {
+        key: "status",
+        label: "Status",
+        allLabel: "Todos os status",
+        options: [
+          { value: "ENABLED", label: "Ativo" },
+          { value: "DISABLED", label: "Pausado" },
+        ],
+      },
+      {
+        key: "trigger",
+        label: "Gatilho",
+        allLabel: "Qualquer gatilho",
+        options: [
+          { value: "CRON", label: "Com agendamento (Cron)" },
+          { value: "WEBHOOK", label: "Com Webhook" },
+          { value: "MANUAL_ONLY", label: "Somente manual / API" },
+        ],
+      },
+    ];
+  }, [cards, listCategoryOptions]);
+
+  const filteredCards = useMemo(() => {
+    return cards.filter((card) => {
+      if (
+        !matchesSearchQuery(
+          listSearch,
+          card.name,
+          card.slug,
+          card.category,
+          card.description,
+          card.aiProvider?.name,
+          card.aiModel,
+        )
+      ) {
+        return false;
+      }
+      if (listFilters.category && card.category !== listFilters.category) {
+        return false;
+      }
+      if (
+        listFilters.executionMode &&
+        card.executionMode !== listFilters.executionMode
+      ) {
+        return false;
+      }
+      if (listFilters.status === "ENABLED" && !card.isEnabled) return false;
+      if (listFilters.status === "DISABLED" && card.isEnabled) return false;
+      if (listFilters.trigger === "CRON" && !card.cronEnabled) return false;
+      if (listFilters.trigger === "WEBHOOK" && !card.webhookEnabled) return false;
+      if (
+        listFilters.trigger === "MANUAL_ONLY" &&
+        (card.cronEnabled || card.webhookEnabled)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [cards, listSearch, listFilters]);
 
   // Categorias dinâmicas: existentes nos cards + padrões + categoria atual
   const availableCategories = useMemo(() => {
@@ -747,31 +854,56 @@ export function AutomationsPage() {
             </CardFooter>
           )}
         </Card>
-      ) : viewMode === "table" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              Automações cadastradas ({cards.length})
-            </CardTitle>
-            <CardDescription>
-              Clique em uma automação para visualizar ou editar detalhes, ou acione
-              diretamente pelo botão Executar.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Nome</TableHead>
-                  <TableHead>Categoria</TableHead>
-                  <TableHead>Modo</TableHead>
-                  <TableHead>Provedor / Modelo</TableHead>
-                  <TableHead>Ativo</TableHead>
-                  <TableHead className="text-right">Ações</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {cards.map((card) => (
+      ) : (
+        <>
+          <DataListToolbar
+            searchValue={listSearch}
+            onSearchChange={setListSearch}
+            searchPlaceholder="Buscar por nome ou slug..."
+            filters={listFilterDefinitions}
+            filterValues={listFilters}
+            onFilterValuesChange={setListFilters}
+          />
+
+          {viewMode === "table" ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">
+                  Automações cadastradas (
+                  {filteredCards.length === cards.length
+                    ? cards.length
+                    : `${filteredCards.length} de ${cards.length}`}
+                  )
+                </CardTitle>
+                <CardDescription>
+                  Clique em uma automação para visualizar ou editar detalhes, ou acione
+                  diretamente pelo botão Executar.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Nome</TableHead>
+                      <TableHead>Categoria</TableHead>
+                      <TableHead>Modo</TableHead>
+                      <TableHead>Provedor / Modelo</TableHead>
+                      <TableHead>Ativo</TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredCards.length === 0 ? (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="py-8 text-center text-sm text-muted-foreground"
+                        >
+                          Nenhuma automação encontrada para a busca ou filtros aplicados.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredCards.map((card) => (
                   <TableRow
                     key={card.id}
                     className="cursor-pointer hover:bg-muted/50"
@@ -880,14 +1012,21 @@ export function AutomationsPage() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                ))
+              )}
               </TableBody>
             </Table>
           </CardContent>
         </Card>
+      ) : filteredCards.length === 0 ? (
+        <Card>
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            Nenhuma automação encontrada para a busca ou filtros aplicados.
+          </CardContent>
+        </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {cards.map((card) => (
+          {filteredCards.map((card) => (
             <Card
               key={card.id}
               className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
@@ -1029,6 +1168,8 @@ export function AutomationsPage() {
             </Card>
           ))}
         </div>
+      )}
+        </>
       )}
 
       {/* Modal Criar / Editar / Detalhes do Card */}

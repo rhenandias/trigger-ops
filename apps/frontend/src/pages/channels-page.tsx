@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Loader2,
   MessageSquare,
@@ -7,6 +7,11 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from "@/components/data-list-toolbar";
+import { hasActiveFilters, matchesSearchQuery } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -99,6 +104,8 @@ export function ChannelsPage() {
   const [viewMode, setViewMode] = useViewMode("channels", "table");
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
 
   // Modal criar/editar + teste
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -154,6 +161,59 @@ export function ChannelsPage() {
   }, []);
 
   const activeSchema = schemas.find((s) => s.type === formType);
+
+  const filterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: "type",
+        label: "Tipo",
+        allLabel: "Todos os tipos",
+        options:
+          schemas.length > 0
+            ? schemas.map((s) => ({
+                value: s.type,
+                label: CHANNEL_TYPE_LABELS[s.type] || s.label,
+              }))
+            : (
+                Object.entries(CHANNEL_TYPE_LABELS) as Array<
+                  [NotificationChannelType, string]
+                >
+              ).map(([value, label]) => ({ value, label })),
+      },
+      {
+        key: "status",
+        label: "Status",
+        allLabel: "Todos os status",
+        options: [
+          { value: "ENABLED", label: "Ativo" },
+          { value: "DISABLED", label: "Pausado" },
+        ],
+      },
+    ],
+    [schemas],
+  );
+
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      if (
+        !matchesSearchQuery(
+          search,
+          item.name,
+          item.slug,
+          CHANNEL_TYPE_LABELS[item.type],
+          item.type,
+        )
+      ) {
+        return false;
+      }
+      if (filterValues.type && item.type !== filterValues.type) return false;
+      if (filterValues.status === "ENABLED" && !item.isEnabled) return false;
+      if (filterValues.status === "DISABLED" && item.isEnabled) return false;
+      return true;
+    });
+  }, [items, search, filterValues]);
+
+  const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues));
 
   const buildDefaultFields = (
     type: NotificationChannelType,
@@ -523,11 +583,24 @@ export function ChannelsPage() {
         </Alert>
       )}
 
+      <DataListToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por nome ou slug..."
+        filters={filterDefinitions}
+        filterValues={filterValues}
+        onFilterValuesChange={setFilterValues}
+      />
+
       {viewMode === "table" ? (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">
-              Canais cadastrados ({items.length})
+              Canais cadastrados (
+              {filteredItems.length === items.length
+                ? items.length
+                : `${filteredItems.length} de ${items.length}`}
+              )
             </CardTitle>
             <CardDescription>
               Clique em um canal para editar parâmetros, rotacionar URLs ou
@@ -552,17 +625,19 @@ export function ChannelsPage() {
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
-                ) : items.length === 0 ? (
+                ) : filteredItems.length === 0 ? (
                   <TableRow>
                     <TableCell
                       colSpan={5}
-                      className="text-center text-sm text-muted-foreground"
+                      className="py-8 text-center text-sm text-muted-foreground"
                     >
-                      Nenhum canal cadastrado ainda.
+                      {isFiltering
+                        ? "Nenhum canal encontrado para a busca ou filtros aplicados."
+                        : "Nenhum canal cadastrado ainda."}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((item) => (
+                  filteredItems.map((item) => (
                     <TableRow
                       key={item.id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -659,15 +734,17 @@ export function ChannelsPage() {
         </Card>
       ) : loading ? (
         <LoadingState />
-      ) : items.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            Nenhum canal cadastrado ainda.
+            {isFiltering
+              ? "Nenhum canal encontrado para a busca ou filtros aplicados."
+              : "Nenhum canal cadastrado ainda."}
           </CardContent>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {items.map((item) => (
+          {filteredItems.map((item) => (
             <Card
               key={item.id}
               className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"

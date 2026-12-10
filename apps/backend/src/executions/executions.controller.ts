@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@ne
 import { Observable } from 'rxjs';
 import { Roles } from '../auth/roles.decorator';
 import { ChannelsService } from '../channels/channels.service';
-import { ExecutionStatus, UserRole } from '../database/entities';
+import { ExecutionStatus, TriggerType, UserRole } from '../database/entities';
 import { ExecutionsService } from './executions.service';
 
 @ApiTags('Executions')
@@ -19,16 +19,22 @@ export class ExecutionsController {
   @Get()
   @ApiQuery({ name: 'automationId', required: false })
   @ApiQuery({ name: 'status', enum: ExecutionStatus, required: false })
+  @ApiQuery({ name: 'triggerType', enum: TriggerType, required: false })
+  @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiOperation({ summary: 'Lista o histórico de execuções' })
   list(
     @Query('automationId') automationId?: string,
     @Query('status') status?: ExecutionStatus,
+    @Query('triggerType') triggerType?: TriggerType,
+    @Query('search') search?: string,
     @Query('limit') limit?: string,
   ) {
     return this.executionsService.list({
       automationId,
       status,
+      triggerType,
+      search,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
   }

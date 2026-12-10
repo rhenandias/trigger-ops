@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   CheckCircle2,
   KeyRound,
@@ -9,6 +9,11 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from '@/components/data-list-toolbar'
+import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -105,6 +110,8 @@ export function CredentialsPage() {
   const [viewMode, setViewMode] = useViewMode('credentials', 'table')
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
 
   // Modal expandido (criação ou edição + teste)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -150,6 +157,50 @@ export function CredentialsPage() {
   }, [])
 
   const activeSchema = schemas.find((s) => s.type === formType)
+
+  const filterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: 'type',
+        label: 'Tipo',
+        allLabel: 'Todos os tipos',
+        options:
+          schemas.length > 0
+            ? schemas.map((s) => ({ value: s.type, label: s.label }))
+            : Array.from(new Set(items.map((i) => i.type))).map((t) => ({
+                value: t,
+                label: t,
+              })),
+      },
+      {
+        key: 'testStatus',
+        label: 'Status do teste',
+        allLabel: 'Qualquer status',
+        options: [
+          { value: 'OK', label: 'OK' },
+          { value: 'ERROR', label: 'Erro' },
+          { value: 'UNTESTED', label: 'Não testada' },
+        ],
+      },
+    ],
+    [schemas, items],
+  )
+
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      const schemaLabel = schemas.find((s) => s.type === item.type)?.label
+      if (!matchesSearchQuery(search, item.name, item.slug, item.type, schemaLabel)) {
+        return false
+      }
+      if (filterValues.type && item.type !== filterValues.type) return false
+      if (filterValues.testStatus && item.lastTestStatus !== filterValues.testStatus) {
+        return false
+      }
+      return true
+    })
+  }, [items, schemas, search, filterValues])
+
+  const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
 
   const openCreate = () => {
     setEditing(null)
@@ -302,10 +353,25 @@ export function CredentialsPage() {
         </Alert>
       )}
 
+      <DataListToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por nome ou slug..."
+        filters={filterDefinitions}
+        filterValues={filterValues}
+        onFilterValuesChange={setFilterValues}
+      />
+
       {viewMode === 'table' ? (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Credenciais cadastradas ({items.length})</CardTitle>
+            <CardTitle className="text-base">
+              Credenciais cadastradas (
+              {filteredItems.length === items.length
+                ? items.length
+                : `${filteredItems.length} de ${items.length}`}
+              )
+            </CardTitle>
             <CardDescription>
               Clique em uma credencial para editar parâmetros, rotacionar segredos ou testar a conexão.
             </CardDescription>
@@ -328,14 +394,16 @@ export function CredentialsPage() {
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
-                ) : items.length === 0 ? (
+                ) : filteredItems.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center text-sm text-muted-foreground">
-                      Nenhuma credencial cadastrada ainda.
+                    <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
+                      {isFiltering
+                        ? 'Nenhuma credencial encontrada para a busca ou filtros aplicados.'
+                        : 'Nenhuma credencial cadastrada ainda.'}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((item) => (
+                  filteredItems.map((item) => (
                     <TableRow
                       key={item.id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -410,15 +478,17 @@ export function CredentialsPage() {
         </Card>
       ) : loading ? (
         <LoadingState />
-      ) : items.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            Nenhuma credencial cadastrada ainda.
+            {isFiltering
+              ? 'Nenhuma credencial encontrada para a busca ou filtros aplicados.'
+              : 'Nenhuma credencial cadastrada ainda.'}
           </CardContent>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {items.map((item) => (
+          {filteredItems.map((item) => (
             <Card
               key={item.id}
               className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
