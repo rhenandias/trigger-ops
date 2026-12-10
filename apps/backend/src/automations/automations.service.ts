@@ -10,6 +10,7 @@ import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 import { CryptoService } from '../crypto/crypto.service';
 import {
+  AiProvider,
   Automation,
   AutomationChannel,
   AutomationCredential,
@@ -35,6 +36,8 @@ const UUID_REGEX =
 @Injectable()
 export class AutomationsService {
   constructor(
+    @InjectRepository(AiProvider)
+    private readonly aiProvidersRepo: Repository<AiProvider>,
     @InjectRepository(Automation)
     private readonly automationsRepo: Repository<Automation>,
     @InjectRepository(AutomationCredential)
@@ -139,6 +142,25 @@ export class AutomationsService {
     return this.serializeAutomation(item);
   }
 
+  private async resolveAiProviderForMode(
+    executionMode: ExecutionMode,
+    aiProviderId: string | null | undefined,
+  ): Promise<AiProvider | null> {
+    if (executionMode === ExecutionMode.SCRIPT_ONLY) {
+      return null;
+    }
+    if (!aiProviderId) {
+      throw new BadRequestException(
+        'Selecione um provedor de IA para automações com Prompt de IA.',
+      );
+    }
+    const provider = await this.aiProvidersRepo.findOne({ where: { id: aiProviderId } });
+    if (!provider) {
+      throw new BadRequestException('O provedor de IA selecionado não foi encontrado.');
+    }
+    return provider;
+  }
+
   async create(dto: CreateAutomationDto) {
     const slug = dto.slug.trim().toLowerCase();
     const existing = await this.automationsRepo.findOne({ where: { slug } });
@@ -154,20 +176,29 @@ export class AutomationsService {
       }
     }
 
+    const executionMode = dto.executionMode ?? ExecutionMode.AI_PROMPT;
+    const resolvedProvider = await this.resolveAiProviderForMode(
+      executionMode,
+      dto.aiProviderId,
+    );
+
     const item = this.automationsRepo.create({
       slug,
       name: dto.name.trim(),
       category: dto.category?.trim() || 'Geral',
       description: dto.description?.trim() || '',
       isEnabled: dto.isEnabled ?? true,
-      executionMode: dto.executionMode ?? ExecutionMode.AI_PROMPT,
+      executionMode,
       scriptContent: dto.scriptContent ?? null,
       promptTemplate: dto.promptTemplate ?? null,
       argsSchema: dto.argsSchema ?? [],
       timeoutSec: dto.timeoutSec ?? 300,
-      aiProviderId: dto.aiProviderId ?? null,
-      aiModel: dto.aiModel?.trim() || null,
-      aiOptions: dto.aiOptions ?? {},
+      aiProviderId: resolvedProvider?.id ?? null,
+      aiProvider: resolvedProvider,
+      aiModel:
+        executionMode === ExecutionMode.SCRIPT_ONLY ? null : dto.aiModel?.trim() || null,
+      aiOptions:
+        executionMode === ExecutionMode.SCRIPT_ONLY ? {} : dto.aiOptions ?? {},
       allowManual: dto.allowManual ?? true,
       cronEnabled: dto.cronEnabled ?? false,
       cronExpression: dto.cronExpression?.trim() || null,
@@ -217,9 +248,28 @@ export class AutomationsService {
     if (dto.promptTemplate !== undefined) item.promptTemplate = dto.promptTemplate;
     if (dto.argsSchema !== undefined) item.argsSchema = dto.argsSchema;
     if (dto.timeoutSec !== undefined) item.timeoutSec = dto.timeoutSec;
-    if (dto.aiProviderId !== undefined) item.aiProviderId = dto.aiProviderId;
-    if (dto.aiModel !== undefined) item.aiModel = dto.aiModel?.trim() || null;
-    if (dto.aiOptions !== undefined) item.aiOptions = dto.aiOptions;
+
+    const nextProviderId =
+      item.executionMode === ExecutionMode.SCRIPT_ONLY
+        ? null
+        : dto.aiProviderId !== undefined
+          ? dto.aiProviderId
+          : item.aiProviderId;
+    const resolvedProvider = await this.resolveAiProviderForMode(
+      item.executionMode,
+      nextProviderId,
+    );
+    item.aiProviderId = resolvedProvider?.id ?? null;
+    item.aiProvider = resolvedProvider;
+
+    if (item.executionMode === ExecutionMode.SCRIPT_ONLY) {
+      item.aiModel = null;
+      item.aiOptions = {};
+    } else {
+      if (dto.aiModel !== undefined) item.aiModel = dto.aiModel?.trim() || null;
+      if (dto.aiOptions !== undefined) item.aiOptions = dto.aiOptions;
+    }
+
     if (dto.allowManual !== undefined) item.allowManual = dto.allowManual;
     if (dto.cronEnabled !== undefined) item.cronEnabled = dto.cronEnabled;
     if (dto.cronExpression !== undefined) item.cronExpression = dto.cronExpression?.trim() || null;

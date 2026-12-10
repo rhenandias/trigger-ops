@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CryptoModule } from '../crypto/crypto.module';
 import {
+  AiProvider,
   Automation,
   AutomationChannel,
   AutomationCredential,
@@ -16,6 +17,7 @@ import { CronSchedulerService } from './cron-scheduler.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      AiProvider,
       Automation,
       AutomationCredential,
       AutomationChannel,
