@@ -1,0 +1,68 @@
+import { Controller, Delete, Get, MessageEvent, Param, Post, Query, Sse } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { Observable } from 'rxjs';
+import { Roles } from '../auth/roles.decorator';
+import { ChannelsService } from '../channels/channels.service';
+import { ExecutionStatus, UserRole } from '../database/entities';
+import { ExecutionsService } from './executions.service';
+
+@ApiTags('Executions')
+@ApiBearerAuth()
+@ApiSecurity('api-key')
+@Controller('executions')
+export class ExecutionsController {
+  constructor(
+    private readonly executionsService: ExecutionsService,
+    private readonly channelsService: ChannelsService,
+  ) {}
+
+  @Get()
+  @ApiQuery({ name: 'automationId', required: false })
+  @ApiQuery({ name: 'status', enum: ExecutionStatus, required: false })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista o histórico de execuções' })
+  list(
+    @Query('automationId') automationId?: string,
+    @Query('status') status?: ExecutionStatus,
+    @Query('limit') limit?: string,
+  ) {
+    return this.executionsService.list({
+      automationId,
+      status,
+      limit: limit ? parseInt(limit, 10) : undefined,
+    });
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Obtém detalhes completos de uma execução (logs, resposta IA, entregas)' })
+  findOne(@Param('id') id: string) {
+    return this.executionsService.findOne(id);
+  }
+
+  @Sse(':id/stream')
+  @ApiOperation({ summary: 'Streaming em tempo real dos logs de uma execução via SSE' })
+  stream(@Param('id') id: string): Observable<MessageEvent> {
+    return this.executionsService.createLogStream(id);
+  }
+
+  @Post(':id/cancel')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Solicita cancelamento de uma execução em andamento ou na fila' })
+  cancel(@Param('id') id: string) {
+    return this.executionsService.cancel(id);
+  }
+
+  @Post(':id/redeliver/:channelId')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Reenvia manualmente a notificação de uma execução para um canal' })
+  redeliver(@Param('id') id: string, @Param('channelId') channelId: string) {
+    return this.channelsService.redeliver(id, channelId);
+  }
+
+  @Delete(':id')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Remove (soft delete) uma execução do histórico' })
+  remove(@Param('id') id: string) {
+    return this.executionsService.remove(id);
+  }
+}

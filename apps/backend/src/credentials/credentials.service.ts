@@ -1,0 +1,428 @@
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { execFile } from 'child_process';
+import { chmod, mkdir, rm, writeFile } from 'fs/promises';
+import * as http from 'http';
+import * as https from 'https';
+import * as path from 'path';
+import { Repository } from 'typeorm';
+import { promisify } from 'util';
+import { CryptoService } from '../crypto/crypto.service';
+import {
+  Credential,
+  CredentialTestStatus,
+  CredentialType,
+} from '../database/entities';
+import { CREDENTIAL_TYPE_SCHEMAS } from './credential-schemas';
+import { CreateCredentialDto, UpdateCredentialDto } from './dto/credential.dto';
+
+const execFileAsync = promisify(execFile);
+
+function httpGetWithTlsOption(
+  rawUrl: string,
+  options: { headers?: Record<string, string>; allowInsecureTls?: boolean; timeoutMs?: number },
+): Promise<{ status: number; ok: boolean; body: string }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(rawUrl);
+    const isHttps = parsed.protocol === 'https:';
+    const lib = isHttps ? https : http;
+    const req = lib.request(
+      parsed,
+      {
+        method: 'GET',
+        headers: options.headers,
+        timeout: options.timeoutMs ?? 10000,
+        ...(isHttps && options.allowInsecureTls ? { rejectUnauthorized: false } : {}),
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const status = res.statusCode ?? 0;
+          resolve({
+            status,
+            ok: status >= 200 && status < 300,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error(`Timeout após ${(options.timeoutMs ?? 10000) / 1000}s em ${rawUrl}`));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+export interface PreparedRuntimeCredentials {
+  env: Record<string, string>;
+  secretsToRedact: string[];
+}
+
+@Injectable()
+export class CredentialsService {
+  constructor(
+    @InjectRepository(Credential)
+    private readonly credentialsRepo: Repository<Credential>,
+    private readonly cryptoService: CryptoService,
+  ) {}
+
+  getSchemas() {
+    return CREDENTIAL_TYPE_SCHEMAS;
+  }
+
+  private sanitize(cred: Credential) {
+    return {
+      id: cred.id,
+      slug: cred.slug,
+      name: cred.name,
+      type: cred.type,
+      tags: cred.tags,
+      metadata: cred.metadata,
+      lastTestedAt: cred.lastTestedAt,
+      lastTestStatus: cred.lastTestStatus,
+      createdAt: cred.createdAt,
+      updatedAt: cred.updatedAt,
+    };
+  }
+
+  async list(type?: CredentialType) {
+    const where = type ? { type } : {};
+    const items = await this.credentialsRepo.find({
+      where,
+      order: { createdAt: 'DESC' },
+    });
+    return items.map((c) => this.sanitize(c));
+  }
+
+  async findOne(id: string) {
+    const cred = await this.credentialsRepo.findOne({ where: { id } });
+    if (!cred) {
+      throw new NotFoundException('Credencial não encontrada.');
+    }
+    return this.sanitize(cred);
+  }
+
+  async create(dto: CreateCredentialDto) {
+    const slug = dto.slug.trim().toLowerCase();
+    const existing = await this.credentialsRepo.findOne({ where: { slug } });
+    if (existing) {
+      throw new ConflictException(`Já existe uma credencial com o slug "${slug}".`);
+    }
+
+    const secretEncrypted = this.cryptoService.encryptJson(dto.secrets ?? {});
+    const entity = this.credentialsRepo.create({
+      slug,
+      name: dto.name.trim(),
+      type: dto.type,
+      tags: (dto.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      metadata: dto.metadata ?? {},
+      secretEncrypted,
+      lastTestStatus: CredentialTestStatus.UNTESTED,
+    });
+
+    const saved = await this.credentialsRepo.save(entity);
+    return this.sanitize(saved);
+  }
+
+  async update(id: string, dto: UpdateCredentialDto) {
+    const cred = await this.credentialsRepo.findOne({ where: { id } });
+    if (!cred) {
+      throw new NotFoundException('Credencial não encontrada.');
+    }
+
+    if (dto.slug !== undefined) {
+      const nextSlug = dto.slug.trim().toLowerCase();
+      if (nextSlug !== cred.slug) {
+        const existing = await this.credentialsRepo.findOne({ where: { slug: nextSlug } });
+        if (existing && existing.id !== cred.id) {
+          throw new ConflictException(`Já existe uma credencial com o slug "${nextSlug}".`);
+        }
+        cred.slug = nextSlug;
+      }
+    }
+
+    if (dto.name !== undefined) cred.name = dto.name.trim();
+    if (dto.tags !== undefined) {
+      cred.tags = dto.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    }
+    if (dto.metadata !== undefined) {
+      cred.metadata = { ...cred.metadata, ...dto.metadata };
+    }
+    if (dto.secrets !== undefined) {
+      const currentSecrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+        cred.secretEncrypted,
+      );
+      const mergedSecrets = { ...currentSecrets };
+      for (const [k, v] of Object.entries(dto.secrets)) {
+        if (v !== undefined && v !== '') {
+          mergedSecrets[k] = v;
+        }
+      }
+      cred.secretEncrypted = this.cryptoService.encryptJson(mergedSecrets);
+    }
+
+    const saved = await this.credentialsRepo.save(cred);
+    return this.sanitize(saved);
+  }
+
+  async remove(id: string) {
+    const cred = await this.credentialsRepo.findOne({ where: { id } });
+    if (!cred) {
+      throw new NotFoundException('Credencial não encontrada.');
+    }
+    const suffix = `__del_${Date.now()}`;
+    cred.slug = `${cred.slug.slice(0, Math.max(1, 100 - suffix.length))}${suffix}`;
+    await this.credentialsRepo.save(cred);
+    await this.credentialsRepo.softDelete(cred.id);
+    return { deleted: true, id };
+  }
+
+  async testConnection(id: string) {
+    const cred = await this.credentialsRepo.findOne({ where: { id } });
+    if (!cred) {
+      throw new NotFoundException('Credencial não encontrada.');
+    }
+
+    const tmpDir = path.join('/tmp/runs', `test-${cred.id}-${Date.now()}`);
+    await mkdir(tmpDir, { recursive: true });
+
+    let ok = false;
+    let message = '';
+
+    try {
+      const prepared = await this.prepareRuntime(tmpDir, [cred]);
+      const env = { ...process.env, ...prepared.env };
+
+      if (cred.type === CredentialType.SSH) {
+        const sshConfigPath = prepared.env.TRG_SSH_CONFIG;
+        const { stdout } = await execFileAsync(
+          'ssh',
+          [
+            '-F',
+            sshConfigPath,
+            '-o',
+            'BatchMode=yes',
+            '-o',
+            'ConnectTimeout=8',
+            cred.slug,
+            'echo OK && hostname',
+          ],
+          { env, timeout: 12000 },
+        );
+        ok = stdout.includes('OK');
+        message = `Conectado via SSH (${stdout.trim().replace(/\n/g, ' — ')})`;
+      } else if (cred.type === CredentialType.AWS_CLI) {
+        const { stdout } = await execFileAsync(
+          'aws',
+          ['sts', 'get-caller-identity', '--output', 'json'],
+          { env, timeout: 12000 },
+        );
+        const identity = JSON.parse(stdout);
+        ok = true;
+        message = `AWS autenticado: ${identity.Arn || identity.Account}`;
+      } else if (cred.type === CredentialType.GITHUB_CLI) {
+        const { stdout } = await execFileAsync(
+          'gh',
+          ['api', 'user', '--jq', '.login'],
+          { env, timeout: 12000 },
+        );
+        ok = stdout.trim().length > 0;
+        message = `GitHub autenticado como @${stdout.trim()}`;
+      } else if (cred.type === CredentialType.SUPABASE_CLI) {
+        const { stdout } = await execFileAsync(
+          'supabase',
+          ['projects', 'list'],
+          { env: { ...env, HOME: tmpDir }, timeout: 15000 },
+        );
+        ok = true;
+        message = `Supabase CLI autenticado (${stdout.split('\n').length} linhas retornadas)`;
+      } else if (cred.type === CredentialType.UPTIME_KUMA) {
+        const baseUrl = String(cred.metadata?.baseUrl || '').trim();
+        const allowInsecureTls = String(cred.metadata?.allowInsecureTls || '') === 'true';
+        if (!baseUrl) {
+          throw new Error('URL do Uptime Kuma não configurada.');
+        }
+        const res = await httpGetWithTlsOption(baseUrl, { allowInsecureTls, timeoutMs: 8000 });
+        ok = res.ok;
+        message = `HTTP ${res.status} em ${baseUrl}${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+      } else if (cred.type === CredentialType.PORTAINER) {
+        const baseUrl = String(cred.metadata?.baseUrl || '').trim().replace(/\/$/, '');
+        const allowInsecureTls = String(cred.metadata?.allowInsecureTls || '') === 'true';
+        const apiToken = env.PORTAINER_API_TOKEN || '';
+        if (!baseUrl) {
+          throw new Error('URL do Portainer não configurada.');
+        }
+        if (!apiToken) {
+          throw new Error('Token da API do Portainer não configurado.');
+        }
+        const endpointUrl = `${baseUrl}/api/endpoints`;
+        const res = await httpGetWithTlsOption(endpointUrl, {
+          headers: { 'X-API-Key': apiToken },
+          allowInsecureTls,
+          timeoutMs: 10000,
+        });
+        if (!res.ok) {
+          const snippet = res.body.slice(0, 300);
+          ok = false;
+          message = `HTTP ${res.status} em ${endpointUrl}${snippet ? `: ${snippet}` : ''}`;
+        } else {
+          const endpoints = JSON.parse(res.body) as Array<{ Name?: string; Id?: number }>;
+          const names = Array.isArray(endpoints)
+            ? endpoints
+                .map((e) => e.Name || `#${e.Id}`)
+                .slice(0, 5)
+                .join(', ')
+            : '';
+          ok = true;
+          message = Array.isArray(endpoints)
+            ? `Portainer autenticado (${endpoints.length} ambiente(s): ${names || 'nenhum'})`
+            : `Portainer autenticado em ${baseUrl}`;
+        }
+      } else {
+        ok = true;
+        message = 'Variáveis de ambiente validadas com sucesso.';
+      }
+    } catch (err) {
+      ok = false;
+      message = err instanceof Error ? err.message : 'Falha ao testar credencial.';
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+
+    cred.lastTestedAt = new Date();
+    cred.lastTestStatus = ok ? CredentialTestStatus.OK : CredentialTestStatus.ERROR;
+    await this.credentialsRepo.save(cred);
+
+    return {
+      ok,
+      status: cred.lastTestStatus,
+      message,
+      testedAt: cred.lastTestedAt,
+    };
+  }
+
+  /**
+   * Injeta credenciais selecionadas de forma efêmera em um diretório isolado de execução.
+   */
+  async prepareRuntime(
+    runDir: string,
+    credentials: Credential[],
+  ): Promise<PreparedRuntimeCredentials> {
+    const env: Record<string, string> = {};
+    const secretsToRedact: string[] = [];
+    const sshEntries: string[] = [];
+    const sshHostsMeta: Array<{
+      slug: string;
+      name: string;
+      host: string;
+      port: number;
+      username: string;
+      tags: string[];
+    }> = [];
+
+    const sshDir = path.join(runDir, 'ssh');
+
+    for (const cred of credentials) {
+      const secrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+        cred.secretEncrypted,
+      );
+
+      for (const val of Object.values(secrets)) {
+        if (typeof val === 'string' && val.trim().length >= 6) {
+          secretsToRedact.push(val.trim());
+        }
+      }
+
+      if (cred.type === CredentialType.SSH) {
+        await mkdir(sshDir, { recursive: true, mode: 0o700 });
+        const host = String(cred.metadata?.host || '').trim();
+        const port = parseInt(String(cred.metadata?.port || '22'), 10) || 22;
+        const username = String(cred.metadata?.username || 'root').trim();
+        const privateKey = String(secrets.privateKey || '').trim();
+
+        let keyLine = '';
+        if (privateKey) {
+          const keyPath = path.join(sshDir, `${cred.slug}.key`);
+          await writeFile(keyPath, privateKey.endsWith('\n') ? privateKey : `${privateKey}\n`, {
+            mode: 0o600,
+          });
+          await chmod(keyPath, 0o600);
+          keyLine = `  IdentityFile ${keyPath}\n  IdentitiesOnly yes\n`;
+        }
+
+        sshEntries.push(
+          `Host ${cred.slug}\n` +
+            `  HostName ${host}\n` +
+            `  Port ${port}\n` +
+            `  User ${username}\n` +
+            keyLine +
+            `  StrictHostKeyChecking accept-new\n` +
+            `  UserKnownHostsFile ${path.join(sshDir, 'known_hosts')}\n`,
+        );
+
+        sshHostsMeta.push({
+          slug: cred.slug,
+          name: cred.name,
+          host,
+          port,
+          username,
+          tags: cred.tags,
+        });
+      } else if (cred.type === CredentialType.AWS_CLI) {
+        if (secrets.accessKeyId) env.AWS_ACCESS_KEY_ID = String(secrets.accessKeyId);
+        if (secrets.secretAccessKey) env.AWS_SECRET_ACCESS_KEY = String(secrets.secretAccessKey);
+        if (cred.metadata?.region) env.AWS_DEFAULT_REGION = String(cred.metadata.region);
+      } else if (cred.type === CredentialType.SUPABASE_CLI) {
+        if (secrets.accessToken) env.SUPABASE_ACCESS_TOKEN = String(secrets.accessToken);
+        if (cred.metadata?.projectRef) env.SUPABASE_PROJECT_REF = String(cred.metadata.projectRef);
+      } else if (cred.type === CredentialType.GITHUB_CLI) {
+        if (secrets.token) env.GH_TOKEN = String(secrets.token);
+        if (cred.metadata?.orgOrOwner) env.GH_OWNER = String(cred.metadata.orgOrOwner);
+      } else if (cred.type === CredentialType.UPTIME_KUMA) {
+        if (cred.metadata?.baseUrl) env.UPTIME_KUMA_URL = String(cred.metadata.baseUrl);
+        if (secrets.apiKey) env.UPTIME_KUMA_API_KEY = String(secrets.apiKey);
+        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+          env.UPTIME_KUMA_INSECURE_TLS = 'true';
+        }
+      } else if (cred.type === CredentialType.PORTAINER) {
+        if (cred.metadata?.baseUrl) {
+          env.PORTAINER_URL = String(cred.metadata.baseUrl).trim().replace(/\/$/, '');
+        }
+        if (secrets.apiToken) env.PORTAINER_API_TOKEN = String(secrets.apiToken).trim();
+        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+          env.PORTAINER_INSECURE_TLS = 'true';
+        }
+      } else if (cred.type === CredentialType.CUSTOM_ENV) {
+        const lines = String(secrets.envText || '').split(/\r?\n/);
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line || line.startsWith('#') || !line.includes('=')) continue;
+          const idx = line.indexOf('=');
+          const key = line.slice(0, idx).trim();
+          const val = line.slice(idx + 1).trim();
+          if (key) {
+            env[key] = val;
+            if (val.length >= 6) secretsToRedact.push(val);
+          }
+        }
+      }
+    }
+
+    if (sshEntries.length > 0) {
+      const sshConfigPath = path.join(sshDir, 'config');
+      const sshHostsJsonPath = path.join(sshDir, 'hosts.json');
+      await writeFile(sshConfigPath, sshEntries.join('\n'), { mode: 0o600 });
+      await writeFile(sshHostsJsonPath, JSON.stringify(sshHostsMeta, null, 2), { mode: 0o600 });
+      env.TRG_SSH_CONFIG = sshConfigPath;
+      env.TRG_SSH_HOSTS_JSON = sshHostsJsonPath;
+    }
+
+    return { env, secretsToRedact };
+  }
+}

@@ -1,0 +1,331 @@
+import {
+  CodeRepository,
+  Credential,
+  CredentialType,
+  NotificationChannel,
+  RepositoryPermission,
+} from '../database/entities';
+
+export interface PromptRepositoryContext {
+  repository: CodeRepository;
+  permission: RepositoryPermission;
+}
+
+export const PROMPT_ENVELOPE_SETTING_KEY = 'ai_prompt_envelope_template';
+
+export const DEFAULT_PROMPT_ENVELOPE = `{{credentials_context}}
+
+---
+[Instrução do Usuário]
+{{user_prompt}}`;
+
+export const PROMPT_TEMPLATE_VARIABLES = [
+  {
+    token: '{{credentials_context}}',
+    description:
+      'Bloco gerado automaticamente com as credenciais, repositórios de código, canais e payload de webhook vinculados à automação.',
+  },
+  {
+    token: '{{user_prompt}}',
+    description: 'Prompt principal configurado na automação (já com placeholders resolvidos).',
+  },
+  {
+    token: '{{automation.name}}',
+    description: 'Nome legível da automação em execução.',
+  },
+  {
+    token: '{{automation.slug}}',
+    description: 'Slug único da automação em execução.',
+  },
+];
+
+export function renderTemplateVars(template: string, vars: Record<string, unknown>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (match, key: string) => {
+    if (!(key in vars)) return match;
+    const val = vars[key];
+    if (val === undefined || val === null) return '';
+    return typeof val === 'object' ? JSON.stringify(val) : String(val);
+  });
+}
+
+export function buildCredentialsPromptContext(credentials: Credential[]): string {
+  if (credentials.length === 0) return '';
+
+  const lines: string[] = [
+    '[Contexto automático do TriggerOps — Credenciais vinculadas a esta Automação]',
+    'As credenciais abaixo já foram injetadas de forma segura no ambiente desta execução (nunca imprima chaves privadas, tokens ou segredos na resposta):',
+    '',
+  ];
+
+  let hasSsh = false;
+
+  for (const cred of credentials) {
+    if (cred.type === CredentialType.SSH) {
+      hasSsh = true;
+      const host = String(cred.metadata?.host || '').trim();
+      const port = String(cred.metadata?.port || '22').trim();
+      const username = String(cred.metadata?.username || 'root').trim();
+      lines.push(
+        `- **${cred.name}** (tipo: SSH, slug: \`${cred.slug}\`, destino: \`${username}@${host}:${port}\`)`,
+      );
+      lines.push(
+        `  - Comando pronto para acesso: \`ssh -F "$TRG_SSH_CONFIG" ${cred.slug} "<comando>"\``,
+      );
+    } else if (cred.type === CredentialType.AWS_CLI) {
+      const region = cred.metadata?.region ? `, região: \`${String(cred.metadata.region)}\`` : '';
+      lines.push(`- **${cred.name}** (tipo: AWS_CLI, slug: \`${cred.slug}\`${region})`);
+      lines.push(
+        '  - Variáveis `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_DEFAULT_REGION` já configuradas para uso direto com `aws`.',
+      );
+    } else if (cred.type === CredentialType.GITHUB_CLI) {
+      const owner = cred.metadata?.orgOrOwner
+        ? `, owner/org: \`${String(cred.metadata.orgOrOwner)}\``
+        : '';
+      lines.push(`- **${cred.name}** (tipo: GITHUB_CLI, slug: \`${cred.slug}\`${owner})`);
+      lines.push('  - Variável `GH_TOKEN` já configurada para uso direto com `gh`.');
+    } else if (cred.type === CredentialType.SUPABASE_CLI) {
+      const ref = cred.metadata?.projectRef
+        ? `, projectRef: \`${String(cred.metadata.projectRef)}\``
+        : '';
+      lines.push(`- **${cred.name}** (tipo: SUPABASE_CLI, slug: \`${cred.slug}\`${ref})`);
+      lines.push('  - Variável `SUPABASE_ACCESS_TOKEN` já configurada para uso direto com `supabase`.');
+    } else if (cred.type === CredentialType.UPTIME_KUMA) {
+      const baseUrl = cred.metadata?.baseUrl ? `, url: \`${String(cred.metadata.baseUrl)}\`` : '';
+      const insecure = String(cred.metadata?.allowInsecureTls || '') === 'true';
+      lines.push(`- **${cred.name}** (tipo: UPTIME_KUMA, slug: \`${cred.slug}\`${baseUrl})`);
+      lines.push(
+        `  - Variáveis \`UPTIME_KUMA_URL\` e \`UPTIME_KUMA_API_KEY\` já configuradas no ambiente.${insecure ? ' Certificado autoassinado permitido: use `curl -k`.' : ''}`,
+      );
+    } else if (cred.type === CredentialType.PORTAINER) {
+      const baseUrl = cred.metadata?.baseUrl ? `, url: \`${String(cred.metadata.baseUrl)}\`` : '';
+      const insecure = String(cred.metadata?.allowInsecureTls || '') === 'true';
+      const curlCmd = insecure ? 'curl -k' : 'curl';
+      lines.push(`- **${cred.name}** (tipo: PORTAINER, slug: \`${cred.slug}\`${baseUrl})`);
+      lines.push(
+        `  - Variáveis \`PORTAINER_URL\` e \`PORTAINER_API_TOKEN\` já configuradas. Para consultar a Portainer API use \`${curlCmd} -H "X-API-Key: $PORTAINER_API_TOKEN" "$PORTAINER_URL/api/..."\` (ex.: \`/api/endpoints\`, \`/api/stacks\`).`,
+      );
+    } else {
+      lines.push(`- **${cred.name}** (tipo: ${cred.type}, slug: \`${cred.slug}\`)`);
+      lines.push('  - Variáveis de ambiente customizadas já carregadas no processo.');
+    }
+  }
+
+  if (hasSsh) {
+    lines.push('');
+    lines.push(
+      'Nota SSH: O arquivo `$TRG_SSH_CONFIG` já contém os aliases configurados acima e `$TRG_SSH_HOSTS_JSON` contém a lista em JSON.',
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export function buildChannelsPromptContext(channels: NotificationChannel[]): string {
+  const active = channels.filter((c) => c.isEnabled);
+  if (active.length === 0) return '';
+
+  const lines: string[] = [
+    '[Canais de Notificação vinculados a esta Automação]',
+    'Ao finalizar esta execução, o próprio TriggerOps enviará automaticamente a sua resposta final formatada em Markdown para os canais abaixo (não faça chamadas HTTP/curl manuais para notificá-los — apenas produza o relatório final claro e bem formatado):',
+    '',
+  ];
+
+  for (const ch of active) {
+    lines.push(`- **${ch.name}** (tipo: ${ch.type}, slug: \`${ch.slug}\`)`);
+  }
+
+  return lines.join('\n');
+}
+
+export function buildRepositoriesPromptContext(repositories: PromptRepositoryContext[]): string {
+  if (repositories.length === 0) return '';
+
+  const lines: string[] = [
+    '[Repositórios de Código disponíveis localmente]',
+    'Os repositórios abaixo estão clonados localmente e a autenticação Git já está configurada via token efêmero de instalação (nunca imprima tokens na resposta):',
+    '',
+  ];
+
+  for (const { repository, permission } of repositories) {
+    const accessLabel =
+      permission === RepositoryPermission.READ_WRITE
+        ? 'LEITURA E ESCRITA (push permitido se solicitado)'
+        : 'SOMENTE LEITURA (proibido fazer push ou alterar o remoto)';
+    lines.push(
+      `- **${repository.fullName}** (slug: \`${repository.slug}\`, branch padrão: \`${repository.defaultBranch}\`, acesso: **${accessLabel}**)`,
+    );
+    lines.push(`  - Caminho base local: \`${repository.localPath}\``);
+  }
+
+  lines.push('');
+  lines.push('Regras obrigatórias de operação Git (concorrência segura):');
+  lines.push(
+    '1. Para atualizar branches/tags ou buscar um PR específico: `git -C "<caminho>" fetch --prune origin` ou `git -C "<caminho>" fetch origin pull/<NUMERO_PR>/head:refs/remotes/origin/pr-<NUMERO_PR>`.',
+  );
+  lines.push(
+    '2. **NUNCA** faça `git checkout`, `git switch` ou alterações diretamente no caminho base em `/data/repos`. Crie sempre um worktree temporário isolado dentro de `$TRG_RUN_DIR/worktrees/<slug>`:',
+  );
+  lines.push(
+    '   `git -C "<caminho>" worktree add --detach "$TRG_RUN_DIR/worktrees/<slug>" origin/<branch>`',
+  );
+  lines.push(
+    '3. Os worktrees criados em `$TRG_RUN_DIR` são removidos automaticamente ao término da execução. A lista completa em JSON também está disponível em `$TRG_REPOS_JSON`.',
+  );
+
+  return lines.join('\n');
+}
+
+export function buildCredentialTemplateVars(
+  credentials: Credential[],
+  channels: NotificationChannel[] = [],
+  baseVars: Record<string, unknown> = {},
+  repositories: PromptRepositoryContext[] = [],
+): Record<string, unknown> {
+  const vars: Record<string, unknown> = { ...baseVars };
+  for (const cred of credentials) {
+    if (cred.type === CredentialType.SSH) {
+      const host = String(cred.metadata?.host || '').trim();
+      const port = String(cred.metadata?.port || '22').trim();
+      const username = String(cred.metadata?.username || 'root').trim();
+      vars[`cred.${cred.slug}`] =
+        `${cred.name} (SSH slug: ${cred.slug}, ${username}@${host}:${port})`;
+      vars[`cred.${cred.slug}.host`] = host;
+    } else {
+      vars[`cred.${cred.slug}`] = `${cred.name} (${cred.type}, slug: ${cred.slug})`;
+    }
+    vars[`cred.${cred.slug}.slug`] = cred.slug;
+    vars[`cred.${cred.slug}.name`] = cred.name;
+  }
+  for (const ch of channels) {
+    vars[`channel.${ch.slug}`] = `${ch.name} (${ch.type})`;
+    vars[`channel.${ch.slug}.name`] = ch.name;
+    vars[`channel.${ch.slug}.slug`] = ch.slug;
+  }
+  for (const { repository, permission } of repositories) {
+    vars[`repo.${repository.slug}`] = `${repository.fullName} (${repository.localPath})`;
+    vars[`repo.${repository.slug}.path`] = repository.localPath;
+    vars[`repo.${repository.slug}.branch`] = repository.defaultBranch;
+    vars[`repo.${repository.slug}.permission`] = permission;
+  }
+  return vars;
+}
+
+export function buildWebhookPayloadContext(webhookPayload: unknown): string {
+  if (webhookPayload === undefined || webhookPayload === null) return '';
+  let serialized =
+    typeof webhookPayload === 'string'
+      ? webhookPayload
+      : JSON.stringify(webhookPayload, null, 2);
+  if (serialized.length > 8000) {
+    serialized = `${serialized.slice(0, 8000)}\n... [truncado; payload completo disponível em $TRG_WEBHOOK_PAYLOAD_FILE]`;
+  }
+  return [
+    '[Payload recebido via Webhook]',
+    'Esta execução foi disparada por um webhook externo com o seguinte payload (também salvo em `$TRG_WEBHOOK_PAYLOAD_FILE`):',
+    '```json',
+    serialized,
+    '```',
+  ].join('\n');
+}
+
+export function buildArtifactsPromptContext(options?: {
+  enabled?: boolean;
+  publicByDefault?: boolean;
+}): string {
+  if (!options?.enabled) return '';
+
+  const lines: string[] = [
+    '[Artefatos de Execução — Documentos Markdown separados da notificação]',
+    'Esta automação está configurada para gerar **artefatos Markdown (`.md`)** salvos no diretório `$TRG_ARTIFACTS_DIR`.',
+    '',
+    'Siga obrigatoriamente esta separação:',
+    '1. **Resposta final (mensagem de notificação nos canais):** seja conciso, direto e fácil de ler em poucos segundos (ex.: o que ocorreu, responsável/autor, horário, possível causa e sugestão breve). Evite blocos longos de código, stack traces extensos ou despejos de logs na resposta final.',
+    '2. **Artefatos em `$TRG_ARTIFACTS_DIR`:** salve um ou mais arquivos `.md` com a análise técnica completa (explicações aprofundadas, stack traces relevantes, trechos de código, diffs sugeridos, comandos executados, tabelas comparativas, etc.).',
+    '   - Use nomes de arquivo descritivos em kebab-case terminados em `.md` (ex.: `$TRG_ARTIFACTS_DIR/analise-erro-build.md`).',
+    '   - Comece cada arquivo com um título `# Título claro` (opcionalmente precedido de frontmatter YAML com `title:` e `summary:`).',
+    '   - Os arquivos salvos em `$TRG_ARTIFACTS_DIR` serão coletados automaticamente pelo Trigger Ops ao final da execução e vinculados a um botão na notificação.',
+  ];
+
+  if (options.publicByDefault) {
+    lines.push(
+      '3. **Atenção (visibilidade pública):** os artefatos desta automação serão publicados automaticamente em uma URL pública sem autenticação. **Nunca** inclua senhas, tokens, chaves privadas, segredos ou dados confidenciais nos arquivos `.md`.',
+    );
+  } else {
+    lines.push(
+      '3. **Segurança:** nunca inclua senhas, tokens, chaves privadas ou segredos nos arquivos `.md`.',
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export function composeFinalPrompt(params: {
+  envelopeTemplate?: string | null;
+  userPrompt: string;
+  automationName: string;
+  automationSlug: string;
+  credentials: Credential[];
+  channels?: NotificationChannel[];
+  repositories?: PromptRepositoryContext[];
+  webhookPayload?: unknown;
+  artifactsEnabled?: boolean;
+  artifactsPublicByDefault?: boolean;
+  extraVars?: Record<string, unknown>;
+}): { finalPrompt: string; credentialsContext: string } {
+  const {
+    envelopeTemplate,
+    userPrompt,
+    automationName,
+    automationSlug,
+    credentials,
+    channels = [],
+    repositories = [],
+    webhookPayload,
+    artifactsEnabled = false,
+    artifactsPublicByDefault = false,
+    extraVars = {},
+  } = params;
+
+  const baseVars = buildCredentialTemplateVars(
+    credentials,
+    channels,
+    {
+      ...extraVars,
+      'automation.name': automationName,
+      'automation.slug': automationSlug,
+    },
+    repositories,
+  );
+
+  const renderedUserPrompt = renderTemplateVars(userPrompt, baseVars).trim();
+  const credsBlock = buildCredentialsPromptContext(credentials);
+  const reposBlock = buildRepositoriesPromptContext(repositories);
+  const channelsBlock = buildChannelsPromptContext(channels);
+  const artifactsBlock = buildArtifactsPromptContext({
+    enabled: artifactsEnabled,
+    publicByDefault: artifactsPublicByDefault,
+  });
+  const webhookBlock = buildWebhookPayloadContext(webhookPayload);
+  const credentialsContext = [credsBlock, reposBlock, channelsBlock, artifactsBlock, webhookBlock]
+    .filter(Boolean)
+    .join('\n\n');
+  const effectiveEnvelope = (envelopeTemplate || DEFAULT_PROMPT_ENVELOPE).trim();
+
+  // Se o envelope é o padrão e não há credenciais nem canais vinculados, envia apenas o prompt do usuário limpo
+  if (!credentialsContext && effectiveEnvelope === DEFAULT_PROMPT_ENVELOPE.trim()) {
+    return {
+      finalPrompt: renderedUserPrompt,
+      credentialsContext: '',
+    };
+  }
+
+  const composed = renderTemplateVars(effectiveEnvelope, {
+    ...baseVars,
+    credentials_context: credentialsContext,
+    user_prompt: renderedUserPrompt,
+  });
+
+  // Normaliza excesso de linhas em branco caso alguma variável esteja vazia
+  const finalPrompt = composed.replace(/\n{3,}/g, '\n\n').trim();
+  return { finalPrompt, credentialsContext };
+}

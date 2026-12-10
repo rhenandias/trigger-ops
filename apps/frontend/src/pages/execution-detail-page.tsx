@@ -1,0 +1,732 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import {
+  ArrowLeft,
+  Ban,
+  Bot,
+  Check,
+  CheckCircle2,
+  Code2,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Send,
+  Terminal,
+  Trash2,
+  XCircle,
+} from 'lucide-react'
+import { LoadingState } from '@/components/loading-state'
+import { MarkdownViewer } from '@/components/markdown-viewer'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAuth } from '@/contexts/auth-context'
+import { api, type ExecutionDetail } from '@/lib/api'
+import { renderStatusBadge } from '@/pages/executions-page'
+
+function parseRawLogLines(lines: string[]): {
+  readableLogs: string[]
+  extractedResponse: string
+  hasJsonStreamEvents: boolean
+} {
+  const readableLogs: string[] = []
+  let extractedResponse = ''
+  let hasJsonStreamEvents = false
+  const seenSteps = new Set<string>()
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed) continue
+
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>
+        if (
+          parsed.event === 'step_update' &&
+          parsed.step_update &&
+          typeof parsed.step_update === 'object'
+        ) {
+          hasJsonStreamEvents = true
+          const su = parsed.step_update as Record<string, unknown>
+          const stepIndex = su.step_index ?? '?'
+          const stepType = String(su.step_type || 'step')
+          const state = String(su.state || '')
+
+          if (stepType === 'agent_response') {
+            if (typeof su.text_delta === 'string') {
+              extractedResponse += su.text_delta
+            } else if (typeof su.text === 'string' && !extractedResponse) {
+              extractedResponse = su.text
+            }
+            const key = `resp-${stepIndex}`
+            if (!seenSteps.has(key)) {
+              seenSteps.add(key)
+              readableLogs.push('[agy] Redigindo resposta final...')
+            }
+            continue
+          }
+
+          const key = `${stepIndex}-${stepType}-${state}`
+          if (!seenSteps.has(key)) {
+            seenSteps.add(key)
+            const toolName =
+              typeof su.tool_name === 'string'
+                ? ` (${su.tool_name})`
+                : typeof su.name === 'string'
+                  ? ` (${su.name})`
+                  : ''
+            readableLogs.push(
+              `[agy] Etapa #${String(stepIndex)}: ${stepType}${toolName}${state ? ` [${state}]` : ''}`,
+            )
+          }
+          continue
+        }
+      } catch {
+        // Não é JSON válido, segue como linha comum
+      }
+    }
+
+    readableLogs.push(rawLine)
+  }
+
+  return {
+    readableLogs,
+    extractedResponse: extractedResponse.trim(),
+    hasJsonStreamEvents,
+  }
+}
+
+export function ExecutionDetailPage() {
+  const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
+  const [detail, setDetail] = useState<ExecutionDetail | null>(null)
+  const [liveLines, setLiveLines] = useState<string[]>([])
+  const [activeTab, setActiveTab] = useState<'response' | 'artifacts' | 'logs' | 'deliveries' | 'meta'>(() =>
+    searchParams.get('tab') === 'artifacts' ? 'artifacts' : 'response',
+  )
+  const [initialTabSet, setInitialTabSet] = useState(false)
+  const [showRawResponse, setShowRawResponse] = useState(false)
+  const [showRawLogs, setShowRawLogs] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [copiedArtifactId, setCopiedArtifactId] = useState<string | null>(null)
+  const [togglingArtifactId, setTogglingArtifactId] = useState<string | null>(null)
+  const [canceling, setCanceling] = useState(false)
+  const [redeliveringId, setRedeliveringId] = useState<string | null>(null)
+  const logEndRef = useRef<HTMLDivElement | null>(null)
+
+  const fetchDetail = async (isInitial = false) => {
+    if (!id) return
+    const data = await api.getExecution(id)
+    setDetail(data)
+    if (data.rawLogs) {
+      setLiveLines(data.rawLogs.split('\n'))
+    }
+    if (isInitial) {
+      const requestedTab = searchParams.get('tab')
+      if (requestedTab === 'artifacts') {
+        setActiveTab('artifacts')
+      } else {
+        const runningNow = data.status === 'RUNNING' || data.status === 'QUEUED'
+        setActiveTab(runningNow ? 'logs' : 'response')
+      }
+      setInitialTabSet(true)
+    }
+  }
+
+  useEffect(() => {
+    if (!id) return
+    setInitialTabSet(false)
+    fetchDetail(true)
+
+    const es = new EventSource(api.getExecutionStreamUrl(id))
+    const seen = new Set<string>()
+    const streamed: string[] = []
+
+    es.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data) as {
+          event?: string
+          line?: string
+          status?: string
+        }
+        if (payload.event === 'line' && typeof payload.line === 'string') {
+          streamed.push(payload.line)
+          setLiveLines([...streamed])
+        } else if (payload.event === 'done') {
+          es.close()
+          fetchDetail(false).then(() => {
+            setActiveTab('response')
+          })
+        }
+      } catch {
+        if (!seen.has(event.data)) {
+          seen.add(event.data)
+          streamed.push(event.data)
+          setLiveLines([...streamed])
+        }
+      }
+    }
+
+    es.onerror = () => {
+      es.close()
+    }
+
+    return () => {
+      es.close()
+    }
+  }, [id])
+
+  useEffect(() => {
+    if (activeTab === 'logs') {
+      logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [liveLines.length, activeTab])
+
+  const { readableLogs, extractedResponse, hasJsonStreamEvents } = useMemo(
+    () => parseRawLogLines(liveLines),
+    [liveLines],
+  )
+
+  const displayResponse = useMemo(() => {
+    const saved = detail?.aiResponse?.trim() || ''
+    // Para execuções antigas onde o driver gravou apenas "Execução concluída." mas os deltas estão nos logs
+    if ((!saved || saved === 'Execução concluída.') && extractedResponse) {
+      return extractedResponse
+    }
+    return saved
+  }, [detail?.aiResponse, extractedResponse])
+
+  const handleCopyResponse = async () => {
+    if (!displayResponse) return
+    await navigator.clipboard.writeText(displayResponse)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1800)
+  }
+
+  const handleCancel = async () => {
+    if (!id) return
+    setCanceling(true)
+    try {
+      await api.cancelExecution(id)
+      await fetchDetail(false)
+    } finally {
+      setCanceling(false)
+    }
+  }
+
+  const handleRedeliver = async (channelId: string) => {
+    if (!id) return
+    setRedeliveringId(channelId)
+    try {
+      await api.redeliverExecution(id, channelId)
+      await fetchDetail(false)
+    } finally {
+      setRedeliveringId(null)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!id) return
+    await api.deleteExecution(id)
+    navigate('/executions')
+  }
+
+  if (!detail || !initialTabSet) {
+    return <LoadingState />
+  }
+
+  const isRunning = detail.status === 'RUNNING' || detail.status === 'QUEUED'
+  const logsToDisplay = showRawLogs ? liveLines : readableLogs
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            size="icon"
+            nativeButton={false}
+            render={<Link to="/executions" />}
+            aria-label="Voltar"
+          >
+            <ArrowLeft className="size-4" />
+          </Button>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-semibold tracking-tight">{detail.automationName}</h1>
+              {renderStatusBadge(detail.status)}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              ID: <span className="font-mono">{detail.id}</span> · Gatilho: {detail.triggerType}
+              {detail.durationMs !== null
+                ? ` · Duração: ${(detail.durationMs / 1000).toFixed(1)}s`
+                : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isRunning && (
+            <Button variant="destructive" size="sm" disabled={canceling} onClick={handleCancel}>
+              <Ban className="mr-2 size-4" />
+              {canceling ? 'Cancelando...' : 'Cancelar execução'}
+            </Button>
+          )}
+          {!isRunning && canEdit && (
+            <AlertDialog>
+              <AlertDialogTrigger
+                render={
+                  <Button variant="outline" size="sm" className="text-destructive">
+                    <Trash2 className="mr-2 size-4" />
+                    Remover
+                  </Button>
+                }
+              />
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Remover execução do histórico?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Esta execução de <strong>{detail.automationName}</strong> será removida do histórico visível.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction onClick={handleDelete}>Remover</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
+        </div>
+      </div>
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) =>
+          setActiveTab(v as 'response' | 'artifacts' | 'logs' | 'deliveries' | 'meta')
+        }
+        className="space-y-4"
+      >
+        <TabsList>
+          <TabsTrigger value="response" className="gap-2">
+            <Bot className="size-4 text-violet-600 dark:text-violet-400" />
+            Resposta
+          </TabsTrigger>
+          <TabsTrigger value="artifacts" className="gap-2">
+            <FileText className="size-4 text-indigo-600 dark:text-indigo-400" />
+            Artefatos ({detail.artifacts?.length || 0})
+          </TabsTrigger>
+          <TabsTrigger value="logs" className="gap-2">
+            <Terminal className="size-4 text-emerald-600 dark:text-emerald-400" />
+            Logs ({logsToDisplay.length})
+          </TabsTrigger>
+          <TabsTrigger value="deliveries" className="gap-2">
+            <Send className="size-4 text-sky-600 dark:text-sky-400" />
+            Entregas ({detail.deliveries?.length || 0})
+          </TabsTrigger>
+          <TabsTrigger value="meta">Parâmetros & Tokens</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="response">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Saída da Análise</CardTitle>
+                <CardDescription>
+                  {detail.aiProviderUsed
+                    ? `Provedor: ${detail.aiProviderUsed} (${detail.aiModelUsed || 'padrão'})`
+                    : 'Execução de script puro'}
+                </CardDescription>
+              </div>
+              {displayResponse && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowRawResponse((prev) => !prev)}
+                  >
+                    {showRawResponse ? (
+                      <>
+                        <FileText className="mr-1.5 size-3.5" />
+                        Formatado
+                      </>
+                    ) : (
+                      <>
+                        <Code2 className="mr-1.5 size-3.5" />
+                        Texto bruto
+                      </>
+                    )}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={handleCopyResponse}>
+                    {copied ? (
+                      <>
+                        <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-1.5 size-3.5" />
+                        Copiar
+                      </>
+                    )}
+                  </Button>
+                </div>
+              )}
+            </CardHeader>
+            <CardContent>
+              {!displayResponse ? (
+                <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
+                  {isRunning ? 'Aguardando conclusão da execução...' : 'Sem saída registrada.'}
+                </div>
+              ) : showRawResponse || !detail.aiProviderUsed ? (
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
+                  {displayResponse}
+                </pre>
+              ) : (
+                <div className="rounded-lg border bg-card/50 p-5">
+                  <MarkdownViewer content={displayResponse} />
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="artifacts" className="space-y-4">
+          {!detail.artifacts || detail.artifacts.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-10 text-center">
+                <FileText className="mb-2.5 size-8 text-muted-foreground/50" />
+                <p className="text-sm font-medium">Nenhum artefato gerado nesta execução</p>
+                <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                  Para gerar artefatos Markdown, habilite a opção &quot;Habilitar geração de artefatos&quot; nas configurações desta automação.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            detail.artifacts.map((art) => (
+              <Card key={art.id}>
+                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                      <FileText className="size-4 text-violet-600 dark:text-violet-400" />
+                      <span>{art.title}</span>
+                    </CardTitle>
+                    <CardDescription className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-mono">{art.filename}</span>
+                      <span>•</span>
+                      <span>{(art.sizeBytes / 1024).toFixed(1)} KB</span>
+                      <span>•</span>
+                      <span>{new Date(art.createdAt).toLocaleString('pt-BR')}</span>
+                    </CardDescription>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 rounded-md border px-2.5 py-1">
+                      <Switch
+                        checked={art.isPublic}
+                        disabled={!canEdit || togglingArtifactId === art.id}
+                        onCheckedChange={async (checked) => {
+                          setTogglingArtifactId(art.id)
+                          try {
+                            const updated = await api.updateArtifactVisibility(art.id, checked)
+                            setDetail((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    artifacts: (prev.artifacts || []).map((item) =>
+                                      item.id === art.id
+                                        ? { ...item, isPublic: updated.isPublic }
+                                        : item,
+                                    ),
+                                  }
+                                : prev,
+                            )
+                          } finally {
+                            setTogglingArtifactId(null)
+                          }
+                        }}
+                        aria-label={`Alternar visibilidade pública de ${art.title}`}
+                      />
+                      <span className="flex items-center gap-1 text-xs font-medium">
+                        {art.isPublic ? (
+                          <>
+                            <Globe className="size-3 text-emerald-600 dark:text-emerald-400" />
+                            Público
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="size-3 text-muted-foreground" />
+                            Privado
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    {art.isPublic && (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(art.publicUrl)
+                            setCopiedArtifactId(art.id)
+                            setTimeout(
+                              () =>
+                                setCopiedArtifactId((prev) => (prev === art.id ? null : prev)),
+                              2000,
+                            )
+                          }}
+                        >
+                          {copiedArtifactId === art.id ? (
+                            <>
+                              <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                              Link copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="mr-1.5 size-3.5" />
+                              Link público
+                            </>
+                          )}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          render={
+                            <a
+                              href={`/p/artifacts/${art.publicToken}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            />
+                          }
+                        >
+                          <ExternalLink className="mr-1.5 size-3.5" />
+                          Abrir
+                        </Button>
+                      </>
+                    )}
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const blob = new Blob([art.content], {
+                          type: 'text/markdown;charset=utf-8',
+                        })
+                        const url = URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = art.filename.endsWith('.md')
+                          ? art.filename
+                          : `${art.filename}.md`
+                        a.click()
+                        URL.revokeObjectURL(url)
+                      }}
+                    >
+                      <Download className="mr-1.5 size-3.5" />
+                      .md
+                    </Button>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="rounded-lg border bg-card/50 p-5">
+                    <MarkdownViewer content={art.content} />
+                  </div>
+                </CardContent>
+              </Card>
+            ))
+          )}
+        </TabsContent>
+
+        <TabsContent value="logs">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Terminal de Execução (SSE)</CardTitle>
+                <CardDescription>
+                  Saída em tempo real com segredos automaticamente mascarados ([REDACTED]).
+                </CardDescription>
+              </div>
+              {hasJsonStreamEvents && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowRawLogs((prev) => !prev)}
+                >
+                  {showRawLogs ? 'Ver resumo legível' : 'Ver JSON bruto'}
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              <ScrollArea className="h-[420px] rounded-md border bg-zinc-950 p-4 font-mono text-xs text-zinc-100">
+                {logsToDisplay.length === 0 ? (
+                  <div className="text-zinc-500">Aguardando saída do worker...</div>
+                ) : (
+                  logsToDisplay.map((line, i) => (
+                    <div key={i} className="whitespace-pre-wrap break-words leading-5">
+                      {line}
+                    </div>
+                  ))
+                )}
+                <div ref={logEndRef} />
+              </ScrollArea>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="deliveries">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Entregas de Notificação</CardTitle>
+              <CardDescription>
+                Registro de envio automático desta execução para os canais vinculados (Microsoft Teams, Webhooks, etc.).
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!detail.deliveries || detail.deliveries.length === 0 ? (
+                <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
+                  Nenhuma notificação disparada para esta execução.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Canal</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>HTTP</TableHead>
+                      <TableHead>Horário</TableHead>
+                      <TableHead>Detalhes</TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detail.deliveries.map((d) => (
+                      <TableRow key={d.id}>
+                        <TableCell className="font-medium">{d.channelName}</TableCell>
+                        <TableCell>
+                          {d.status === 'SENT' ? (
+                            <Badge
+                              variant="secondary"
+                              className="gap-1 text-emerald-700 dark:text-emerald-400"
+                            >
+                              <CheckCircle2 className="size-3" /> Enviado
+                            </Badge>
+                          ) : d.status === 'FAILED' ? (
+                            <Badge variant="destructive" className="gap-1">
+                              <XCircle className="size-3" /> Falha
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline">{d.status}</Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {d.httpStatus ?? '—'}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {d.sentAt ? new Date(d.sentAt).toLocaleString('pt-BR') : '—'}
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                          {d.errorMessage || 'Entregue com sucesso'}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {canEdit && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={redeliveringId === d.channelId}
+                              onClick={() => handleRedeliver(d.channelId)}
+                            >
+                              {redeliveringId === d.channelId ? (
+                                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="mr-1.5 size-3.5" />
+                              )}
+                              Reenviar
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="meta">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Parâmetros de Entrada</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
+                  {JSON.stringify(detail.inputArgs || {}, null, 2)}
+                </pre>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Uso de Tokens & Metadados</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant="outline">Exit Code: {detail.exitCode ?? '—'}</Badge>
+                  <Badge variant="outline">Disparado por: {detail.triggeredBy || 'sistema'}</Badge>
+                </div>
+                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
+                  {JSON.stringify(
+                    detail.tokenUsage || { info: 'Sem consumo de tokens registrado' },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}

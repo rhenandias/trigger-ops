@@ -1,0 +1,102 @@
+import { Body, Controller, Get, Post, Put } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsEnum, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
+import { Roles } from '../auth/roles.decorator';
+import {
+  RepositoryAccessMode,
+  RepositoryPermission,
+  UserRole,
+} from '../database/entities';
+import { SettingsService } from './settings.service';
+
+class PreviewRepoBindingDto {
+  @IsUUID('4')
+  repositoryId: string;
+
+  @IsOptional()
+  @IsEnum(RepositoryPermission)
+  permission?: RepositoryPermission;
+}
+
+class UpdatePromptTemplateDto {
+  @IsOptional()
+  @IsString()
+  template?: string | null;
+}
+
+class PreviewPromptDto {
+  @IsOptional()
+  @IsString()
+  promptTemplate?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  credentialIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  channelIds?: string[];
+
+  @IsOptional()
+  @IsEnum(RepositoryAccessMode)
+  repositoryAccessMode?: RepositoryAccessMode;
+
+  @IsOptional()
+  @IsEnum(RepositoryPermission)
+  defaultRepositoryPermission?: RepositoryPermission;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PreviewRepoBindingDto)
+  repositoryBindings?: PreviewRepoBindingDto[];
+
+  @IsOptional()
+  @IsString()
+  automationName?: string;
+
+  @IsOptional()
+  @IsString()
+  automationSlug?: string;
+
+  @IsOptional()
+  @IsString()
+  envelopeOverride?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  artifactsEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  artifactsPublicByDefault?: boolean;
+}
+
+@ApiTags('Settings')
+@ApiBearerAuth()
+@Controller('settings')
+export class SettingsController {
+  constructor(private readonly settingsService: SettingsService) {}
+
+  @Get('prompt-template')
+  @ApiOperation({ summary: 'Retorna o modelo global de montagem de prompt de IA' })
+  getPromptTemplate() {
+    return this.settingsService.getPromptTemplateConfig();
+  }
+
+  @Put('prompt-template')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Atualiza (ou restaura o padrão) do modelo global de prompt de IA' })
+  updatePromptTemplate(@Body() dto: UpdatePromptTemplateDto) {
+    return this.settingsService.updatePromptTemplate(dto.template ?? null);
+  }
+
+  @Post('prompt-preview')
+  @ApiOperation({ summary: 'Pré-visualiza o prompt final resultante com base no modelo global e credenciais' })
+  previewPrompt(@Body() dto: PreviewPromptDto) {
+    return this.settingsService.previewPrompt(dto);
+  }
+}

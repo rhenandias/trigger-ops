@@ -1,0 +1,724 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  Globe,
+  Lock,
+  RefreshCw,
+  Search,
+  Trash2,
+} from 'lucide-react'
+import { LoadingState } from '@/components/loading-state'
+import { MarkdownViewer } from '@/components/markdown-viewer'
+import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { useAuth } from '@/contexts/auth-context'
+import {
+  api,
+  type ArtifactDetail,
+  type ArtifactSummary,
+  type AutomationItem,
+} from '@/lib/api'
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function downloadMarkdown(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename.endsWith('.md') ? filename : `${filename}.md`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+export function ArtifactsPage() {
+  const { user } = useAuth()
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
+
+  const [viewMode, setViewMode] = useViewMode('artifacts', 'table')
+  const [items, setItems] = useState<ArtifactSummary[]>([])
+  const [automations, setAutomations] = useState<AutomationItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [automationFilter, setAutomationFilter] = useState<string>('ALL')
+  const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'PUBLIC' | 'PRIVATE'>('ALL')
+  const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [copiedContent, setCopiedContent] = useState(false)
+
+  const [viewerOpen, setViewerOpen] = useState(false)
+  const [viewerLoading, setViewerLoading] = useState(false)
+  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactDetail | null>(null)
+
+  const loadData = async () => {
+    setLoading(true)
+    try {
+      const [artList, autoList] = await Promise.all([
+        api.listArtifacts({
+          automationId: automationFilter === 'ALL' ? undefined : automationFilter,
+          isPublic:
+            visibilityFilter === 'PUBLIC'
+              ? 'true'
+              : visibilityFilter === 'PRIVATE'
+                ? 'false'
+                : undefined,
+          search: search.trim() || undefined,
+        }),
+        automations.length === 0 ? api.listAutomations() : Promise.resolve(automations),
+      ])
+      setItems(artList)
+      if (automations.length === 0) setAutomations(autoList)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadData()
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [automationFilter, visibilityFilter, search])
+
+  const handleTogglePublic = async (item: ArtifactSummary, nextPublic: boolean) => {
+    setTogglingId(item.id)
+    try {
+      const updated = await api.updateArtifactVisibility(item.id, nextPublic)
+      setItems((prev) =>
+        prev.map((a) => (a.id === item.id ? { ...a, isPublic: updated.isPublic } : a)),
+      )
+      if (selectedArtifact?.id === item.id) {
+        setSelectedArtifact(updated)
+      }
+    } finally {
+      setTogglingId(null)
+    }
+  }
+
+  const handleCopyPublicUrl = async (item: { id: string; publicUrl: string }) => {
+    await navigator.clipboard.writeText(item.publicUrl)
+    setCopiedId(item.id)
+    setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 2000)
+  }
+
+  const handleCopyMarkdown = async () => {
+    if (!selectedArtifact) return
+    await navigator.clipboard.writeText(selectedArtifact.content)
+    setCopiedContent(true)
+    setTimeout(() => setCopiedContent(false), 2000)
+  }
+
+  const handleOpenViewer = async (id: string) => {
+    setViewerOpen(true)
+    setViewerLoading(true)
+    setSelectedArtifact(null)
+    setCopiedContent(false)
+    try {
+      const detail = await api.getArtifact(id)
+      setSelectedArtifact(detail)
+    } finally {
+      setViewerLoading(false)
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    await api.deleteArtifact(id)
+    setItems((prev) => prev.filter((a) => a.id !== id))
+    if (selectedArtifact?.id === id) {
+      setViewerOpen(false)
+      setSelectedArtifact(null)
+    }
+  }
+
+  const selectedAutomationLabel =
+    automationFilter === 'ALL'
+      ? 'Todas as automações'
+      : automations.find((a) => a.id === automationFilter)?.name ?? 'Automação'
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Artefatos</h1>
+          <p className="text-sm text-muted-foreground">
+            Documentos Markdown gerados pelas execuções dos agentes. Controle individualmente quais ficam disponíveis publicamente.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          <Button variant="outline" size="sm" onClick={loadData} disabled={loading}>
+            <RefreshCw className={`mr-2 size-4 ${loading ? 'animate-spin' : ''}`} />
+            Atualizar
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Buscar por título, arquivo ou automação..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+
+        <Select
+          value={automationFilter}
+          onValueChange={(v) => setAutomationFilter(v || 'ALL')}
+        >
+          <SelectTrigger className="w-[220px]">
+            <SelectValue>{selectedAutomationLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">Todas as automações</SelectItem>
+            {automations.map((auto) => (
+              <SelectItem key={auto.id} value={auto.id}>
+                {auto.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={visibilityFilter}
+          onValueChange={(v) =>
+            setVisibilityFilter((v as 'ALL' | 'PUBLIC' | 'PRIVATE') || 'ALL')
+          }
+        >
+          <SelectTrigger className="w-[180px]">
+            <SelectValue>
+              {visibilityFilter === 'ALL'
+                ? 'Qualquer visibilidade'
+                : visibilityFilter === 'PUBLIC'
+                  ? 'Somente públicos'
+                  : 'Somente privados'}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">Qualquer visibilidade</SelectItem>
+            <SelectItem value="PUBLIC">Somente públicos</SelectItem>
+            <SelectItem value="PRIVATE">Somente privados</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {viewMode === 'table' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Artefatos gerados</CardTitle>
+            <CardDescription>
+              Clique em um artefato para visualizar o documento completo em Markdown.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Artefato</TableHead>
+                  <TableHead>Automação / Execução</TableHead>
+                  <TableHead>Tamanho</TableHead>
+                  <TableHead>Criado em</TableHead>
+                  <TableHead>Visibilidade</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell colSpan={6}>
+                      <LoadingState compact />
+                    </TableCell>
+                  </TableRow>
+                ) : items.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={6}
+                      className="py-8 text-center text-sm text-muted-foreground"
+                    >
+                      Nenhum artefato encontrado.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  items.map((item) => (
+                    <TableRow
+                      key={item.id}
+                      className="cursor-pointer hover:bg-muted/40"
+                      onClick={() => handleOpenViewer(item.id)}
+                    >
+                      <TableCell>
+                        <div className="flex items-center gap-2 font-medium text-foreground">
+                          <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+                          <span className="truncate">{item.title}</span>
+                        </div>
+                        <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                          {item.filename}
+                        </div>
+                      </TableCell>
+
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <div className="text-sm font-medium">{item.automationName}</div>
+                        <Link
+                          to={`/executions/${item.executionId}?tab=artifacts`}
+                          className="font-mono text-xs text-muted-foreground underline-offset-4 hover:text-primary hover:underline"
+                        >
+                          Execução {item.executionId.slice(0, 8)}
+                        </Link>
+                      </TableCell>
+
+                      <TableCell className="text-xs text-muted-foreground">
+                        {formatBytes(item.sizeBytes)}
+                      </TableCell>
+
+                      <TableCell className="text-xs text-muted-foreground">
+                        {new Date(item.createdAt).toLocaleString('pt-BR')}
+                      </TableCell>
+
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={item.isPublic}
+                            disabled={!canEdit || togglingId === item.id}
+                            onCheckedChange={(checked) => handleTogglePublic(item, checked)}
+                            aria-label={`Alternar visibilidade pública de ${item.title}`}
+                          />
+                          {item.isPublic ? (
+                            <Badge
+                              variant="outline"
+                              className="gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+                            >
+                              <Globe className="size-3" /> Público
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary" className="gap-1">
+                              <Lock className="size-3" /> Privado
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => handleOpenViewer(item.id)}
+                            title="Visualizar artefato"
+                          >
+                            <Eye className="size-4" />
+                          </Button>
+
+                          {item.isPublic && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => handleCopyPublicUrl(item)}
+                                title="Copiar link público"
+                              >
+                                {copiedId === item.id ? (
+                                  <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+                                ) : (
+                                  <Copy className="size-4" />
+                                )}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                render={
+                                  <a
+                                    href={`/p/artifacts/${item.publicToken}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  />
+                                }
+                                title="Abrir página pública"
+                              >
+                                <ExternalLink className="size-4" />
+                              </Button>
+                            </>
+                          )}
+
+                          {canEdit && (
+                            <AlertDialog>
+                              <AlertDialogTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="text-destructive hover:text-destructive"
+                                    title="Excluir artefato"
+                                  >
+                                    <Trash2 className="size-4" />
+                                  </Button>
+                                }
+                              />
+                              <AlertDialogContent>
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>Remover artefato?</AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    O documento <strong>{item.title}</strong> ({item.filename}) será removido e qualquer link público associado deixará de funcionar.
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                  <AlertDialogAction onClick={() => handleDelete(item.id)}>
+                                    Remover
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : loading ? (
+        <LoadingState />
+      ) : items.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
+            <FileText className="mb-3 size-10 text-muted-foreground/50" />
+            <p className="text-sm font-medium">Nenhum artefato encontrado</p>
+            <p className="mt-1 max-w-md text-xs text-muted-foreground">
+              Habilite a geração de artefatos em uma automação para que os agentes salvem documentos Markdown detalhados separadamente das notificações.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {items.map((item) => (
+            <Card
+              key={item.id}
+              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+              onClick={() => handleOpenViewer(item.id)}
+            >
+              <CardHeader className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+                    <CardTitle className="truncate text-base">{item.title}</CardTitle>
+                  </div>
+                  {item.isPublic ? (
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+                    >
+                      <Globe className="size-3" /> Público
+                    </Badge>
+                  ) : (
+                    <Badge variant="secondary" className="shrink-0 gap-1">
+                      <Lock className="size-3" /> Privado
+                    </Badge>
+                  )}
+                </div>
+                <CardDescription className="truncate font-mono text-xs">
+                  {item.filename}
+                </CardDescription>
+              </CardHeader>
+
+              <CardContent className="space-y-2.5 text-xs text-muted-foreground">
+                {item.summary && (
+                  <p className="line-clamp-2 text-foreground/80">{item.summary}</p>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline" className="text-[11px]">
+                    {item.automationName}
+                  </Badge>
+                  <Badge variant="secondary" className="text-[11px]">
+                    {formatBytes(item.sizeBytes)}
+                  </Badge>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>{new Date(item.createdAt).toLocaleString('pt-BR')}</span>
+                  <Link
+                    to={`/executions/${item.executionId}?tab=artifacts`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="font-mono underline-offset-4 hover:text-primary hover:underline"
+                  >
+                    Execução {item.executionId.slice(0, 8)}
+                  </Link>
+                </div>
+              </CardContent>
+
+              <CardFooter
+                className="flex items-center justify-between gap-2 border-t pt-3"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center gap-2">
+                  <Switch
+                    checked={item.isPublic}
+                    disabled={!canEdit || togglingId === item.id}
+                    onCheckedChange={(checked) => handleTogglePublic(item, checked)}
+                    aria-label={`Alternar visibilidade pública de ${item.title}`}
+                  />
+                  <span className="text-xs text-muted-foreground">Público</span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {item.isPublic && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => handleCopyPublicUrl(item)}
+                        title="Copiar link público"
+                      >
+                        {copiedId === item.id ? (
+                          <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="size-4" />
+                        )}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        render={
+                          <a
+                            href={`/p/artifacts/${item.publicToken}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          />
+                        }
+                        title="Abrir página pública"
+                      >
+                        <ExternalLink className="size-4" />
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleOpenViewer(item.id)}
+                  >
+                    <Eye className="mr-1.5 size-3.5" />
+                    Ler
+                  </Button>
+                  {canEdit && (
+                    <AlertDialog>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="text-destructive hover:text-destructive"
+                            title="Excluir artefato"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        }
+                      />
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Remover artefato?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            O documento <strong>{item.title}</strong> ({item.filename}) será removido e qualquer link público associado deixará de funcionar.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                          <AlertDialogAction onClick={() => handleDelete(item.id)}>
+                            Remover
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </div>
+              </CardFooter>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Modal de Leitura Rápida */}
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}>
+        <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
+            <DialogTitle className="flex items-center gap-2 text-lg leading-snug">
+              <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+              <span className="truncate">{selectedArtifact?.title || 'Artefato'}</span>
+            </DialogTitle>
+            {selectedArtifact && (
+              <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span className="font-mono">{selectedArtifact.filename}</span>
+                <span>•</span>
+                <span>{selectedArtifact.automationName}</span>
+                <span>•</span>
+                <span>{formatBytes(selectedArtifact.sizeBytes)}</span>
+                <span>•</span>
+                <span>{new Date(selectedArtifact.createdAt).toLocaleString('pt-BR')}</span>
+                <span>•</span>
+                <Link
+                  to={`/executions/${selectedArtifact.executionId}?tab=artifacts`}
+                  onClick={() => setViewerOpen(false)}
+                  className="font-mono underline-offset-4 hover:text-primary hover:underline"
+                >
+                  Ver execução
+                </Link>
+              </DialogDescription>
+            )}
+          </DialogHeader>
+
+          {viewerLoading || !selectedArtifact ? (
+            <div className="p-6">
+              <LoadingState compact />
+            </div>
+          ) : (
+            <>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-6 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    checked={selectedArtifact.isPublic}
+                    disabled={!canEdit || togglingId === selectedArtifact.id}
+                    onCheckedChange={(checked) =>
+                      handleTogglePublic(selectedArtifact, checked)
+                    }
+                  />
+                  <span className="flex items-center gap-1.5 text-xs font-medium">
+                    {selectedArtifact.isPublic ? (
+                      <>
+                        <Globe className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Disponível publicamente
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="size-3.5 text-muted-foreground" />
+                        Acesso restrito (privado)
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedArtifact.isPublic && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCopyPublicUrl(selectedArtifact)}
+                      >
+                        {copiedId === selectedArtifact.id ? (
+                          <>
+                            <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                            Link copiado
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="mr-1.5 size-3.5" />
+                            Link público
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        render={
+                          <a
+                            href={`/p/artifacts/${selectedArtifact.publicToken}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          />
+                        }
+                      >
+                        <ExternalLink className="mr-1.5 size-3.5" />
+                        Abrir público
+                      </Button>
+                    </>
+                  )}
+                  <Button variant="outline" size="sm" onClick={handleCopyMarkdown}>
+                    {copiedContent ? (
+                      <>
+                        <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-1.5 size-3.5" />
+                        Copiar .md
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      downloadMarkdown(selectedArtifact.filename, selectedArtifact.content)
+                    }
+                  >
+                    <Download className="mr-1.5 size-3.5" />
+                    Baixar .md
+                  </Button>
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+                <MarkdownViewer content={selectedArtifact.content} />
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

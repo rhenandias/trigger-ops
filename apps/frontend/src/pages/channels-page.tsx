@@ -1,0 +1,984 @@
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  Loader2,
+  MessageSquare,
+  Plus,
+  Save,
+  Send,
+  Trash2,
+} from "lucide-react";
+import { LoadingState } from "@/components/loading-state";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { ViewModeToggle, useViewMode } from "@/components/view-mode-toggle";
+import { useAuth } from "@/contexts/auth-context";
+import {
+  api,
+  type ChannelTypeSchema,
+  type NotificationChannelItem,
+  type NotificationChannelType,
+} from "@/lib/api";
+
+const CHANNEL_TYPE_LABELS: Record<NotificationChannelType, string> = {
+  MS_TEAMS: "Microsoft Teams",
+  GENERIC_WEBHOOK: "Webhook Genérico",
+  SMTP: "E-mail (SMTP)",
+};
+
+function slugify(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 100);
+}
+
+function renderChannelIcon() {
+  return (
+    <MessageSquare className="size-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
+  );
+}
+
+export function ChannelsPage() {
+  const { user } = useAuth();
+  const canEdit = user?.role === "ADMIN" || user?.role === "OPERATOR";
+
+  const [schemas, setSchemas] = useState<ChannelTypeSchema[]>([]);
+  const [items, setItems] = useState<NotificationChannelItem[]>([]);
+  const [viewMode, setViewMode] = useViewMode("channels", "table");
+  const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState<string | null>(null);
+
+  // Modal criar/editar + teste
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<NotificationChannelItem | null>(null);
+  const [modalTab, setModalTab] = useState<"config" | "test">("config");
+  const [formType, setFormType] = useState<NotificationChannelType>("MS_TEAMS");
+  const [formName, setFormName] = useState("");
+  const [formSlug, setFormSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [formEnabled, setFormEnabled] = useState(true);
+  const [formFields, setFormFields] = useState<Record<string, string | string[]>>({});
+  const [saving, setSaving] = useState(false);
+  const [modalMsg, setModalMsg] = useState<{
+    type: "ok" | "error";
+    text: string;
+  } | null>(null);
+
+  // Teste de envio dentro do modal
+  const [testMessage, setTestMessage] = useState(
+    "Mensagem de teste enviada pelo **Trigger Ops**. Canal configurado com sucesso!",
+  );
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    httpStatus: number | null;
+    message: string;
+    testedAt: string;
+  } | null>(null);
+
+  const loadData = async () => {
+    setLoading(true);
+    setPageError(null);
+    try {
+      const [schemaList, channelList] = await Promise.all([
+        api.getChannelTypes(),
+        api.listChannels(),
+      ]);
+      setSchemas(schemaList);
+      setItems(channelList);
+      return channelList;
+    } catch (err) {
+      setPageError(
+        err instanceof Error ? err.message : "Erro ao carregar canais.",
+      );
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const activeSchema = schemas.find((s) => s.type === formType);
+
+  const buildDefaultFields = (
+    type: NotificationChannelType,
+  ): Record<string, string | string[]> => {
+    const schema = schemas.find((s) => s.type === type);
+    const defaults: Record<string, string | string[]> = {};
+    for (const field of schema?.fields || []) {
+      if (field.defaultValue !== undefined) {
+        defaults[field.name] = Array.isArray(field.defaultValue)
+          ? [...field.defaultValue]
+          : field.defaultValue;
+      }
+    }
+    if (type === "MS_TEAMS" && !defaults.mode) {
+      defaults.mode = "WORKFLOW_ADAPTIVE_CARD";
+    }
+    return defaults;
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    setModalTab("config");
+    setFormType("MS_TEAMS");
+    setFormName("");
+    setFormSlug("");
+    setSlugTouched(false);
+    setFormEnabled(true);
+    setFormFields(buildDefaultFields("MS_TEAMS"));
+    setModalMsg(null);
+    setTestResult(null);
+    setDialogOpen(true);
+  };
+
+  const openChannelModal = (
+    item: NotificationChannelItem,
+    initialTab: "config" | "test" = "config",
+  ) => {
+    setEditing(item);
+    setModalTab(initialTab);
+    setFormType(item.type);
+    setFormName(item.name);
+    setFormSlug(item.slug);
+    setSlugTouched(true);
+    setFormEnabled(item.isEnabled);
+    const initial: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(item.templateConfig || {})) {
+      if (Array.isArray(v)) {
+        initial[k] = v.map(String);
+      } else {
+        initial[k] = String(v ?? "");
+      }
+    }
+    setFormFields(initial);
+    setModalMsg(null);
+    setTestResult(null);
+    setDialogOpen(true);
+  };
+
+  const handleNameChange = (nextName: string) => {
+    setFormName(nextName);
+    if (!editing && !slugTouched) {
+      setFormSlug(slugify(nextName));
+    }
+  };
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeSchema) return;
+    setSaving(true);
+    setModalMsg(null);
+
+    const templateConfig: Record<string, unknown> = {};
+    const secrets: Record<string, unknown> = {};
+
+    for (const field of activeSchema.fields) {
+      if (field.inputType === "checkbox-group") {
+        const raw = formFields[field.name];
+        const values = Array.isArray(raw)
+          ? raw
+          : Array.isArray(field.defaultValue)
+            ? [...field.defaultValue]
+            : [];
+        templateConfig[field.name] = values;
+        continue;
+      }
+
+      const raw = formFields[field.name] ?? field.defaultValue ?? "";
+      const val = typeof raw === "string" ? raw : "";
+      if (field.isSecret) {
+        if (val.trim() !== "") secrets[field.name] = val.trim();
+      } else {
+        templateConfig[field.name] = val;
+      }
+    }
+
+    try {
+      if (editing) {
+        const updated = await api.updateChannel(editing.id, {
+          slug: formSlug.trim().toLowerCase(),
+          name: formName.trim(),
+          isEnabled: formEnabled,
+          templateConfig,
+          secrets: Object.keys(secrets).length > 0 ? secrets : undefined,
+        });
+        await loadData();
+        setEditing(updated);
+        setModalMsg({ type: "ok", text: "Canal atualizado com sucesso." });
+      } else {
+        await api.createChannel({
+          slug: formSlug.trim().toLowerCase(),
+          name: formName.trim(),
+          type: formType,
+          isEnabled: formEnabled,
+          templateConfig,
+          secrets,
+        });
+        setDialogOpen(false);
+        await loadData();
+      }
+    } catch (err) {
+      setModalMsg({
+        type: "error",
+        text: err instanceof Error ? err.message : "Erro ao salvar canal.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleEnabled = async (item: NotificationChannelItem) => {
+    try {
+      await api.updateChannel(item.id, { isEnabled: !item.isEnabled });
+      await loadData();
+    } catch (err) {
+      setPageError(
+        err instanceof Error ? err.message : "Erro ao alterar status do canal.",
+      );
+    }
+  };
+
+  const handleTest = async () => {
+    if (!editing) return;
+    setTesting(true);
+    setTestResult(null);
+    setModalMsg(null);
+    try {
+      const res = await api.testChannel(editing.id, testMessage);
+      setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        httpStatus: null,
+        message:
+          err instanceof Error
+            ? err.message
+            : "Falha ao enviar mensagem de teste.",
+        testedAt: new Date().toISOString(),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await api.deleteChannel(id);
+      if (editing?.id === id) {
+        setDialogOpen(false);
+        setEditing(null);
+      }
+      await loadData();
+    } catch (err) {
+      setPageError(
+        err instanceof Error ? err.message : "Erro ao remover canal.",
+      );
+    }
+  };
+
+  const currentTeamsMode =
+    typeof formFields.mode === "string" && formFields.mode
+      ? formFields.mode
+      : "WORKFLOW_ADAPTIVE_CARD";
+
+  const visibleFields = (activeSchema?.fields || []).filter((field) => {
+    if (
+      formType === "MS_TEAMS" &&
+      field.name === "customPayloadTemplate" &&
+      currentTeamsMode !== "CUSTOM_JSON"
+    ) {
+      return false;
+    }
+    if (
+      formType === "MS_TEAMS" &&
+      field.name === "headerFields" &&
+      currentTeamsMode !== "WORKFLOW_ADAPTIVE_CARD"
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const renderFields = (isEditing: boolean) => (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {visibleFields.map((field) => {
+        const rawVal = formFields[field.name];
+        const colClass = field.colSpan === 1 ? "" : "sm:col-span-2";
+
+        if (field.inputType === "checkbox-group" && field.options) {
+          const selectedValues = Array.isArray(rawVal)
+            ? rawVal
+            : Array.isArray(field.defaultValue)
+              ? field.defaultValue
+              : [];
+
+          const toggleOption = (optionValue: string, checked: boolean) => {
+            setFormFields((prev) => {
+              const current = Array.isArray(prev[field.name])
+                ? (prev[field.name] as string[])
+                : Array.isArray(field.defaultValue)
+                  ? [...field.defaultValue]
+                  : [];
+              const next = checked
+                ? Array.from(new Set([...current, optionValue]))
+                : current.filter((v) => v !== optionValue);
+              return { ...prev, [field.name]: next };
+            });
+          };
+
+          return (
+            <div key={field.name} className={`space-y-1.5 ${colClass}`}>
+              <Label>{field.label}</Label>
+              <div className="grid grid-cols-2 gap-2 rounded-md border p-2.5 sm:grid-cols-4">
+                {field.options.map((opt) => (
+                  <label
+                    key={opt.value}
+                    className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-muted/50"
+                  >
+                    <Checkbox
+                      checked={selectedValues.includes(opt.value)}
+                      onCheckedChange={(checked) =>
+                        toggleOption(opt.value, Boolean(checked))
+                      }
+                      disabled={!canEdit}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+              {field.helpText && (
+                <p className="text-[11px] text-muted-foreground">
+                  {field.helpText}
+                </p>
+              )}
+            </div>
+          );
+        }
+
+        const currentVal =
+          typeof rawVal === "string"
+            ? rawVal
+            : typeof field.defaultValue === "string"
+              ? field.defaultValue
+              : "";
+        return (
+          <div key={field.name} className={`space-y-1.5 ${colClass}`}>
+            <Label htmlFor={`ch-field-${field.name}`}>
+              {field.label}
+              {isEditing && field.isSecret
+                ? " (deixe vazio para manter atual)"
+                : ""}
+            </Label>
+
+            {field.inputType === "select" && field.options ? (
+              <Select
+                value={currentVal}
+                onValueChange={(val) => {
+                  if (val)
+                    setFormFields((prev) => ({ ...prev, [field.name]: val }));
+                }}
+                disabled={!canEdit}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {field.options.find((o) => o.value === currentVal)?.label ||
+                      currentVal}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {field.options.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : field.inputType === "textarea" ? (
+              <Textarea
+                id={`ch-field-${field.name}`}
+                placeholder={field.placeholder}
+                value={currentVal}
+                onChange={(e) =>
+                  setFormFields((prev) => ({
+                    ...prev,
+                    [field.name]: e.target.value,
+                  }))
+                }
+                disabled={!canEdit}
+                required={field.required && (!isEditing || !field.isSecret)}
+                className="font-mono text-xs"
+                rows={field.name === "to" ? 2 : 5}
+              />
+            ) : (
+              <Input
+                id={`ch-field-${field.name}`}
+                type={field.inputType}
+                placeholder={field.placeholder}
+                value={currentVal}
+                onChange={(e) =>
+                  setFormFields((prev) => ({
+                    ...prev,
+                    [field.name]: e.target.value,
+                  }))
+                }
+                disabled={!canEdit}
+                required={field.required && (!isEditing || !field.isSecret)}
+              />
+            )}
+
+            {field.helpText && (
+              <p className="text-[11px] text-muted-foreground">
+                {field.helpText}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Canais de Notificação
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Cadastre destinos extensíveis para receber os relatórios das
+            execuções.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          {canEdit && (
+            <Button size="sm" onClick={openCreate}>
+              <Plus className="mr-2 size-4" />
+              Novo Canal
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {pageError && (
+        <Alert variant="destructive">
+          <AlertTitle>Erro</AlertTitle>
+          <AlertDescription>{pageError}</AlertDescription>
+        </Alert>
+      )}
+
+      {viewMode === "table" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              Canais cadastrados ({items.length})
+            </CardTitle>
+            <CardDescription>
+              Clique em um canal para editar parâmetros, rotacionar URLs ou
+              enviar uma mensagem de teste.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nome</TableHead>
+                  <TableHead>Slug</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Ativo</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell colSpan={5}>
+                      <LoadingState compact />
+                    </TableCell>
+                  </TableRow>
+                ) : items.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="text-center text-sm text-muted-foreground"
+                    >
+                      Nenhum canal cadastrado ainda.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  items.map((item) => (
+                    <TableRow
+                      key={item.id}
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => openChannelModal(item, "config")}
+                    >
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                          {renderChannelIcon()}
+                          <span>{item.name}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {item.slug}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {CHANNEL_TYPE_LABELS[item.type] || item.type}
+                        </Badge>
+                      </TableCell>
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        {canEdit ? (
+                          <Switch
+                            checked={item.isEnabled}
+                            onCheckedChange={() => handleToggleEnabled(item)}
+                            aria-label="Ativar ou pausar canal"
+                          />
+                        ) : (
+                          <Badge
+                            variant={item.isEnabled ? "secondary" : "outline"}
+                          >
+                            {item.isEnabled ? "Ativo" : "Pausado"}
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell
+                        className="text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex justify-end gap-1.5">
+                          {canEdit && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openChannelModal(item, "test")}
+                            >
+                              <Send className="mr-1.5 size-3.5 text-sky-600 dark:text-sky-400" />
+                              Testar
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            onClick={() => openChannelModal(item, "config")}
+                          >
+                            Configurar
+                          </Button>
+                          {canEdit && (
+                            <AlertDialog>
+                              <AlertDialogTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="Remover canal"
+                                    title="Remover canal"
+                                  >
+                                    <Trash2 className="size-4 text-destructive" />
+                                  </Button>
+                                }
+                              />
+                              <AlertDialogContent>
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>Remover canal?</AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    O canal <strong>{item.name}</strong> será removido das listagens e não receberá novas notificações.
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                  <AlertDialogAction onClick={() => handleDelete(item.id)}>
+                                    Remover
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : loading ? (
+        <LoadingState />
+      ) : items.length === 0 ? (
+        <Card>
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            Nenhum canal cadastrado ainda.
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {items.map((item) => (
+            <Card
+              key={item.id}
+              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+              onClick={() => openChannelModal(item, "config")}
+            >
+              <CardHeader className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {renderChannelIcon()}
+                    <CardTitle className="text-base">{item.name}</CardTitle>
+                  </div>
+                  {canEdit && (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Switch
+                        checked={item.isEnabled}
+                        onCheckedChange={() => handleToggleEnabled(item)}
+                        aria-label="Ativar ou pausar canal"
+                      />
+                    </div>
+                  )}
+                </div>
+                <CardDescription className="font-mono text-xs">
+                  {item.slug}
+                </CardDescription>
+              </CardHeader>
+
+              <CardContent>
+                <Badge variant="outline">
+                  {CHANNEL_TYPE_LABELS[item.type] || item.type}
+                </Badge>
+              </CardContent>
+
+              <CardFooter
+                className="flex items-center justify-between gap-2 border-t pt-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {canEdit ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openChannelModal(item, "test")}
+                  >
+                    <Send className="mr-1.5 size-3.5 text-sky-600 dark:text-sky-400" />
+                    Testar
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    onClick={() => openChannelModal(item, "config")}
+                  >
+                    Configurar
+                  </Button>
+                  {canEdit && (
+                    <AlertDialog>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Remover canal"
+                            title="Remover canal"
+                          >
+                            <Trash2 className="size-4 text-destructive" />
+                          </Button>
+                        }
+                      />
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Remover canal?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            O canal <strong>{item.name}</strong> será removido das listagens e não receberá novas notificações.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                          <AlertDialogAction onClick={() => handleDelete(item.id)}>
+                            Remover
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </div>
+              </CardFooter>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* Modal Criar / Configurar / Testar Canal */}
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <div className="flex items-center justify-between gap-2 pr-6">
+              <div className="flex items-center gap-2">
+                {renderChannelIcon()}
+                <DialogTitle>
+                  {editing ? editing.name : "Novo Canal de Notificação"}
+                </DialogTitle>
+              </div>
+              {editing && (
+                <Badge variant={editing.isEnabled ? "secondary" : "outline"}>
+                  {editing.isEnabled ? "Ativo" : "Pausado"}
+                </Badge>
+              )}
+            </div>
+            <DialogDescription>
+              {editing
+                ? `${CHANNEL_TYPE_LABELS[editing.type] || editing.type} · ${editing.slug}`
+                : activeSchema?.description ||
+                  "Configure um destino para notificações."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {modalMsg && (
+            <Alert
+              variant={modalMsg.type === "error" ? "destructive" : "default"}
+            >
+              <AlertDescription>{modalMsg.text}</AlertDescription>
+            </Alert>
+          )}
+
+          {editing ? (
+            <Tabs
+              value={modalTab}
+              onValueChange={(v) => setModalTab(v as "config" | "test")}
+              className="space-y-4"
+            >
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="config">Configurações</TabsTrigger>
+                <TabsTrigger value="test">Testar Envio</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="config">
+                <form onSubmit={handleSave} className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ch-name">Nome</Label>
+                      <Input
+                        id="ch-name"
+                        value={formName}
+                        onChange={(e) => setFormName(e.target.value)}
+                        disabled={!canEdit}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ch-slug">Slug único</Label>
+                      <Input
+                        id="ch-slug"
+                        value={formSlug}
+                        onChange={(e) => setFormSlug(e.target.value)}
+                        disabled={!canEdit}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {renderFields(true)}
+
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setDialogOpen(false)}
+                    >
+                      Fechar
+                    </Button>
+                    {canEdit && (
+                      <Button type="submit" disabled={saving}>
+                        <Save className="mr-2 size-4" />
+                        {saving ? "Salvando..." : "Salvar alterações"}
+                      </Button>
+                    )}
+                  </DialogFooter>
+                </form>
+              </TabsContent>
+
+              <TabsContent value="test" className="space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  Dispara uma mensagem real para este canal utilizando as
+                  credenciais criptografadas salvas no cofre.
+                </p>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="ch-test-msg">Mensagem de teste</Label>
+                  <Textarea
+                    id="ch-test-msg"
+                    value={testMessage}
+                    onChange={(e) => setTestMessage(e.target.value)}
+                    rows={3}
+                  />
+                </div>
+
+                <Button
+                  type="button"
+                  className="w-full"
+                  disabled={!canEdit || testing}
+                  onClick={handleTest}
+                >
+                  {testing ? (
+                    <Loader2 className="mr-2 size-4 animate-spin" />
+                  ) : (
+                    <Send className="mr-2 size-4" />
+                  )}
+                  {testing ? "Enviando teste..." : "Enviar mensagem de teste"}
+                </Button>
+
+                {testResult && (
+                  <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge
+                        variant={testResult.ok ? "secondary" : "destructive"}
+                        className={
+                          testResult.ok
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : ""
+                        }
+                      >
+                        {testResult.ok
+                          ? "Entrega confirmada"
+                          : "Falha no envio"}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">
+                        {new Date(testResult.testedAt).toLocaleString("pt-BR")}
+                      </span>
+                    </div>
+                    <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed">
+                      {testResult.message}
+                    </pre>
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <form onSubmit={handleSave} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>Tipo de canal</Label>
+                <Select
+                  value={formType}
+                  onValueChange={(val) => {
+                    if (val) {
+                      const nextType = val as NotificationChannelType;
+                      setFormType(nextType);
+                      setFormFields(buildDefaultFields(nextType));
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue>
+                      {CHANNEL_TYPE_LABELS[formType] || formType}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {schemas.map((s) => (
+                      <SelectItem key={s.type} value={s.type}>
+                        {s.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="ch-name">Nome</Label>
+                  <Input
+                    id="ch-name"
+                    placeholder="Ex: Teams — Notificações Ops"
+                    value={formName}
+                    onChange={(e) => handleNameChange(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ch-slug">Slug único</Label>
+                  <Input
+                    id="ch-slug"
+                    placeholder="Ex: teams-notificacoes-ops"
+                    value={formSlug}
+                    onChange={(e) => {
+                      setSlugTouched(true);
+                      setFormSlug(e.target.value);
+                    }}
+                    required
+                  />
+                </div>
+              </div>
+
+              {renderFields(false)}
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDialogOpen(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={saving}>
+                  <Save className="mr-2 size-4" />
+                  {saving ? "Salvando..." : "Salvar canal"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

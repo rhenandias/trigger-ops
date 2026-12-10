@@ -1,0 +1,846 @@
+const TOKEN_STORAGE_KEY = 'trigger_ops_access_token'
+
+export type UserRole = 'ADMIN' | 'OPERATOR' | 'VIEWER'
+export type CredentialType =
+  | 'SSH'
+  | 'AWS_CLI'
+  | 'SUPABASE_CLI'
+  | 'GITHUB_CLI'
+  | 'UPTIME_KUMA'
+  | 'PORTAINER'
+  | 'CUSTOM_ENV'
+export type ExecutionMode = 'SCRIPT_ONLY' | 'AI_PROMPT' | 'HYBRID_SCRIPT_THEN_AI'
+export type NotificationChannelType = 'MS_TEAMS' | 'GENERIC_WEBHOOK' | 'SMTP'
+export type ExecutionStatus =
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'SUCCESS'
+  | 'ALERT'
+  | 'FAILED'
+  | 'CANCELED'
+  | 'SKIPPED'
+
+export type GitProviderType = 'GITHUB_APP'
+export type CodeRepositoryStatus =
+  | 'PENDING'
+  | 'CLONING'
+  | 'SYNCING'
+  | 'READY'
+  | 'ERROR'
+  | 'DELETING'
+export type RepositoryAccessMode = 'NONE' | 'SELECTED' | 'ALL'
+export type RepositoryPermission = 'READ_ONLY' | 'READ_WRITE'
+
+export interface GitProviderTypeMeta {
+  type: GitProviderType
+  label: string
+  description: string
+  gitHost: string
+}
+
+export interface GitInstallationInfo {
+  installationId: string
+  accountLogin: string
+  accountType: string
+  accountAvatarUrl?: string | null
+  repositorySelection?: string
+  permissions?: Record<string, string>
+  appName?: string
+  appSlug?: string
+  htmlUrl?: string
+}
+
+export interface GitProviderItem {
+  id: string
+  providerType: GitProviderType
+  name: string
+  accountLogin: string | null
+  accountType: string | null
+  config: Record<string, unknown>
+  hasSecrets: boolean
+  isActive: boolean
+  lastTestedAt: string | null
+  repositoryCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RemoteRepositoryItem {
+  externalId: string
+  fullName: string
+  owner: string
+  name: string
+  defaultBranch: string
+  isPrivate: boolean
+  language: string | null
+  description: string
+  cloneUrl: string
+  webUrl: string | null
+  updatedAt: string | null
+  alreadyAdded: boolean
+  localId: string | null
+  localStatus: CodeRepositoryStatus | null
+}
+
+export interface CodeRepositoryItem {
+  id: string
+  gitProviderId: string
+  gitProvider: {
+    id: string
+    providerType: GitProviderType
+    name: string
+    accountLogin: string | null
+  } | null
+  externalId: string
+  fullName: string
+  owner: string
+  name: string
+  slug: string
+  defaultBranch: string
+  isPrivate: boolean
+  language: string | null
+  description: string
+  cloneUrl: string
+  webUrl: string | null
+  localPath: string
+  status: CodeRepositoryStatus
+  lastError: string | null
+  diskSizeBytes: number
+  lastCommitSha: string | null
+  lastCommitMessage: string | null
+  lastSyncedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CodeRepositoryListResponse {
+  items: CodeRepositoryItem[]
+  summary: {
+    totalCount: number
+    readyCount: number
+    totalDiskBytes: number
+    baseDir: string
+  }
+}
+
+export interface AutomationRepositoryBinding {
+  repositoryId: string
+  permission: RepositoryPermission
+}
+
+export interface UserInfo {
+  userId?: string
+  id?: string
+  email: string
+  name: string
+  role: UserRole
+}
+
+export interface ManagedUser {
+  id: string
+  name: string
+  email: string
+  role: UserRole
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ApiKeyItem {
+  id: string
+  name: string
+  keyPrefix: string
+  scopes: string[]
+  lastUsedAt: string | null
+  expiresAt: string | null
+  createdAt: string
+}
+
+export interface CreatedApiKey extends ApiKeyItem {
+  plainTextKey: string
+}
+
+export interface HealthResponse {
+  status: string
+  database: string
+  timestamp: string
+}
+
+export interface CredentialFieldSchema {
+  name: string
+  label: string
+  inputType: 'text' | 'password' | 'textarea' | 'number' | 'select'
+  required: boolean
+  isSecret: boolean
+  placeholder?: string
+  defaultValue?: string
+  options?: { value: string; label: string }[]
+}
+
+export interface CredentialTypeSchema {
+  type: CredentialType
+  label: string
+  description: string
+  fields: CredentialFieldSchema[]
+}
+
+export interface CredentialItem {
+  id: string
+  slug: string
+  name: string
+  type: CredentialType
+  tags: string[]
+  metadata: Record<string, unknown>
+  lastTestedAt: string | null
+  lastTestStatus: 'UNTESTED' | 'OK' | 'ERROR'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ChannelFieldSchema {
+  name: string
+  label: string
+  inputType: 'text' | 'password' | 'textarea' | 'select' | 'checkbox-group'
+  required: boolean
+  isSecret: boolean
+  colSpan?: 1 | 2
+  placeholder?: string
+  defaultValue?: string | string[]
+  helpText?: string
+  options?: Array<{ value: string; label: string }>
+}
+
+export interface ChannelTypeSchema {
+  type: NotificationChannelType
+  label: string
+  description: string
+  fields: ChannelFieldSchema[]
+}
+
+export interface NotificationChannelItem {
+  id: string
+  slug: string
+  name: string
+  type: NotificationChannelType
+  isEnabled: boolean
+  templateConfig: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+}
+
+export type CliTerminalAction = 'install' | 'update' | 'login'
+
+export interface AiProviderStatus {
+  installed: boolean
+  authenticated: boolean
+  binaryPath?: string | null
+  version?: string
+  details: string
+}
+
+export interface AiModelInfo {
+  slug: string
+  displayName: string
+  description?: string
+  defaultEffort?: string
+  supportedEfforts?: Array<{ effort: string; description?: string }>
+}
+
+export interface AiProviderItem {
+  id: string
+  slug: string
+  name: string
+  driver: string
+  isEnabled: boolean
+  defaultModel: string | null
+  availableModels: string[]
+  modelCatalog?: AiModelInfo[]
+  settings: Record<string, unknown>
+  updatedAt: string
+  status?: AiProviderStatus
+}
+
+export interface AutomationArgSchema {
+  name: string
+  label: string
+  type: 'text' | 'textarea' | 'number' | 'select' | 'select_credential' | 'multi_select_credential'
+  required?: boolean
+  default?: string | number
+  placeholder?: string
+  credentialType?: CredentialType
+  options?: { value: string; label: string }[]
+}
+
+export interface AutomationItem {
+  id: string
+  slug: string
+  name: string
+  category: string
+  description: string
+  isEnabled: boolean
+  executionMode: ExecutionMode
+  scriptContent: string | null
+  promptTemplate: string | null
+  argsSchema: AutomationArgSchema[]
+  timeoutSec: number
+  aiProviderId: string | null
+  aiProvider: {
+    id: string
+    slug: string
+    name: string
+    driver: string
+    defaultModel: string | null
+  } | null
+  aiModel: string | null
+  aiOptions: Record<string, unknown>
+  allowManual: boolean
+  cronEnabled: boolean
+  cronExpression: string | null
+  cronTimezone: string
+  webhookEnabled: boolean
+  webhookSlug: string | null
+  hasWebhookSecret?: boolean
+  webhookFilterExpr?: Record<string, unknown> | null
+  credentialIds: string[]
+  tagFilters: string[]
+  channelIds?: string[]
+  repositoryAccessMode?: RepositoryAccessMode
+  defaultRepositoryPermission?: RepositoryPermission
+  repositoryBindings?: AutomationRepositoryBinding[]
+  artifactsEnabled?: boolean
+  artifactsPublicByDefault?: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ExecutionSummary {
+  id: string
+  automationId: string
+  automationName: string
+  automationSlug: string
+  triggerType: string
+  triggeredBy: string | null
+  status: ExecutionStatus
+  aiProviderUsed: string | null
+  aiModelUsed: string | null
+  exitCode: number | null
+  durationMs: number | null
+  startedAt: string | null
+  finishedAt: string | null
+  createdAt: string
+}
+
+export interface ArtifactSummary {
+  id: string
+  executionId: string
+  automationId: string
+  automationName: string
+  automationSlug: string
+  executionStatus: ExecutionStatus | null
+  executionCreatedAt: string | null
+  filename: string
+  title: string
+  summary: string | null
+  mimeType: string
+  sizeBytes: number
+  isPublic: boolean
+  publicToken: string
+  publicUrl: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ArtifactDetail extends ArtifactSummary {
+  content: string
+}
+
+export interface PublicArtifactItem {
+  publicToken: string
+  title: string
+  filename: string
+  summary: string | null
+  content: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+}
+
+export interface PublicArtifactDetail {
+  title: string
+  filename: string
+  summary: string | null
+  content: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+  automationName: string
+  executionStatus: ExecutionStatus | null
+  executionDate: string
+}
+
+export interface PublicExecutionArtifactsResponse {
+  automationName: string
+  executionStatus: ExecutionStatus
+  executionDate: string
+  artifacts: PublicArtifactItem[]
+}
+
+export interface ExecutionDetail extends ExecutionSummary {
+  inputArgs: Record<string, unknown>
+  rawLogs: string
+  aiResponse: string | null
+  structuredOutput: Record<string, unknown> | null
+  tokenUsage: Record<string, unknown> | null
+  publicArtifactsToken?: string | null
+  publicArtifactsUrl?: string | null
+  artifacts?: Array<{
+    id: string
+    executionId: string
+    automationId: string
+    filename: string
+    title: string
+    summary: string | null
+    content: string
+    mimeType: string
+    sizeBytes: number
+    isPublic: boolean
+    publicToken: string
+    publicUrl: string
+    createdAt: string
+    updatedAt: string
+  }>
+  deliveries: Array<{
+    id: string
+    channelId: string
+    channelName: string
+    status: string
+    httpStatus: number | null
+    errorMessage: string | null
+    sentAt: string | null
+  }>
+}
+
+export interface PromptTemplateConfig {
+  template: string
+  defaultTemplate: string
+  isCustom: boolean
+  updatedAt: string | null
+  availableVariables: Array<{ token: string; description: string }>
+}
+
+export interface PromptPreviewResult {
+  finalPrompt: string
+  credentialsContext: string
+  isCustomEnvelope: boolean
+  credentialCount: number
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_STORAGE_KEY)
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token)
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken()
+  const headers = new Headers(options.headers)
+  headers.set('Content-Type', 'application/json')
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+
+  const response = await fetch(`/api${path}`, {
+    ...options,
+    headers,
+  })
+
+  if (!response.ok) {
+    let message = `Erro HTTP ${response.status}`
+    try {
+      const data = await response.json()
+      if (data?.message) {
+        message = Array.isArray(data.message) ? data.message.join(', ') : String(data.message)
+      }
+    } catch {
+      // ignora erro de parse
+    }
+    if (response.status === 401 && path !== '/auth/login') {
+      setStoredToken(null)
+    }
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<T>
+}
+
+export const api = {
+  health: () => request<HealthResponse>('/health'),
+  setupStatus: () => request<{ needsSetup: boolean }>('/auth/setup-status'),
+  setup: (name: string, email: string, password: string) =>
+    request<{ accessToken: string; user: UserInfo }>('/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ name, email, password }),
+    }),
+  login: (email: string, password: string) =>
+    request<{ accessToken: string; user: UserInfo }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  me: () => request<UserInfo>('/auth/me'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ updated: boolean }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  listUsers: () => request<ManagedUser[]>('/users'),
+  createUser: (payload: { name: string; email: string; password: string; role: UserRole }) =>
+    request<ManagedUser>('/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (
+    id: string,
+    payload: { name?: string; role?: UserRole; isActive?: boolean; password?: string },
+  ) => request<ManagedUser>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteUser: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/users/${id}`, { method: 'DELETE' }),
+
+  listApiKeys: () => request<ApiKeyItem[]>('/api-keys'),
+  createApiKey: (name: string, scopes?: string[]) =>
+    request<CreatedApiKey>('/api-keys', { method: 'POST', body: JSON.stringify({ name, scopes }) }),
+  revokeApiKey: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api-keys/${id}`, { method: 'DELETE' }),
+
+  // Credentials Hub
+  getCredentialTypes: () => request<CredentialTypeSchema[]>('/credentials/types'),
+  listCredentials: (type?: CredentialType) =>
+    request<CredentialItem[]>(type ? `/credentials?type=${type}` : '/credentials'),
+  createCredential: (payload: {
+    slug: string
+    name: string
+    type: CredentialType
+    tags?: string[]
+    metadata?: Record<string, unknown>
+    secrets?: Record<string, unknown>
+  }) => request<CredentialItem>('/credentials', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCredential: (
+    id: string,
+    payload: {
+      slug?: string
+      name?: string
+      tags?: string[]
+      metadata?: Record<string, unknown>
+      secrets?: Record<string, unknown>
+    },
+  ) =>
+    request<CredentialItem>(`/credentials/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteCredential: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/credentials/${id}`, { method: 'DELETE' }),
+  testCredential: (id: string) =>
+    request<{ ok: boolean; status: string; message: string; testedAt: string }>(
+      `/credentials/${id}/test`,
+      { method: 'POST' },
+    ),
+
+  // AI Providers
+  listAiProviders: () => request<AiProviderItem[]>('/ai-providers'),
+  scanAiProviders: () => request<AiProviderItem[]>('/ai-providers/scan', { method: 'POST' }),
+  getAiProviderStatus: (slug: string) => request<AiProviderStatus>(`/ai-providers/${slug}/status`),
+  discoverAiModels: (slug: string) =>
+    request<{ slug: string; models: string[]; discoveredLive: boolean }>(
+      `/ai-providers/${slug}/models`,
+    ),
+  updateAiProvider: (slug: string, payload: Record<string, unknown>) =>
+    request<AiProviderItem>(`/ai-providers/${slug}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testAiProvider: (
+    slug: string,
+    payload?: { prompt?: string; model?: string; effort?: string },
+  ) =>
+    request<{
+      ok: boolean
+      status: string
+      modelUsed: string
+      effortUsed: string
+      responseText: string
+      tokenUsage: Record<string, unknown> | null
+      durationMs: number
+      exitCode: number
+      logs: string[]
+    }>(`/ai-providers/${slug}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  logoutAiProvider: (slug: string) =>
+    request<AiProviderItem>(`/ai-providers/${slug}/logout`, {
+      method: 'POST',
+    }),
+  startAiProviderTerminal: (
+    slug: string,
+    payload: { action: CliTerminalAction; cols?: number; rows?: number },
+  ) =>
+    request<{ sessionId: string; action: CliTerminalAction; description: string }>(
+      `/ai-providers/${slug}/terminal`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  getAiProviderTerminalStreamUrl: (slug: string, sessionId: string) => {
+    const token = getStoredToken() || ''
+    return `/api/ai-providers/${encodeURIComponent(slug)}/terminal/${encodeURIComponent(sessionId)}/stream?token=${encodeURIComponent(token)}`
+  },
+  sendAiProviderTerminalInput: (slug: string, sessionId: string, data: string) =>
+    request<{ ok: boolean }>(
+      `/ai-providers/${encodeURIComponent(slug)}/terminal/${encodeURIComponent(sessionId)}/input`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ data }),
+      },
+    ),
+  resizeAiProviderTerminal: (slug: string, sessionId: string, cols: number, rows: number) =>
+    request<{ ok: boolean }>(
+      `/ai-providers/${encodeURIComponent(slug)}/terminal/${encodeURIComponent(sessionId)}/resize`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ cols, rows }),
+      },
+    ),
+  closeAiProviderTerminal: (slug: string, sessionId: string) =>
+    request<{ closed: boolean }>(
+      `/ai-providers/${encodeURIComponent(slug)}/terminal/${encodeURIComponent(sessionId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+
+  // Automations
+  listAutomations: () => request<AutomationItem[]>('/automations'),
+  createAutomation: (payload: Record<string, unknown>) =>
+    request<AutomationItem>('/automations', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAutomation: (idOrSlug: string, payload: Record<string, unknown>) =>
+    request<AutomationItem>(`/automations/${idOrSlug}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  toggleAutomation: (idOrSlug: string) =>
+    request<AutomationItem>(`/automations/${idOrSlug}/toggle`, { method: 'PATCH' }),
+  deleteAutomation: (idOrSlug: string) =>
+    request<{ deleted: boolean; id: string }>(`/automations/${idOrSlug}`, { method: 'DELETE' }),
+  runAutomation: (idOrSlug: string, args: Record<string, unknown>) =>
+    request<{ executionId: string; status: ExecutionStatus }>(`/automations/${idOrSlug}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ args }),
+    }),
+
+  // Notification Channels
+  getChannelTypes: () => request<ChannelTypeSchema[]>('/channels/types'),
+  listChannels: () => request<NotificationChannelItem[]>('/channels'),
+  createChannel: (payload: {
+    slug: string
+    name: string
+    type: NotificationChannelType
+    isEnabled?: boolean
+    secrets?: Record<string, unknown>
+    templateConfig?: Record<string, unknown>
+  }) =>
+    request<NotificationChannelItem>('/channels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateChannel: (
+    id: string,
+    payload: {
+      slug?: string
+      name?: string
+      isEnabled?: boolean
+      secrets?: Record<string, unknown>
+      templateConfig?: Record<string, unknown>
+    },
+  ) =>
+    request<NotificationChannelItem>(`/channels/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteChannel: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/channels/${id}`, { method: 'DELETE' }),
+  testChannel: (id: string, message?: string) =>
+    request<{
+      ok: boolean
+      httpStatus: number | null
+      message: string
+      responsePayload: string
+      testedAt: string
+    }>(`/channels/${id}/test`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
+
+  // Executions
+  listExecutions: (status?: ExecutionStatus) =>
+    request<ExecutionSummary[]>(status ? `/executions?status=${status}` : '/executions'),
+  getExecution: (id: string) => request<ExecutionDetail>(`/executions/${id}`),
+  cancelExecution: (id: string) =>
+    request<{ id: string; status: string }>(`/executions/${id}/cancel`, { method: 'POST' }),
+  deleteExecution: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/executions/${id}`, { method: 'DELETE' }),
+  redeliverExecution: (executionId: string, channelId: string) =>
+    request<{
+      id: string
+      channelId: string
+      channelName: string
+      status: string
+      httpStatus: number | null
+      errorMessage: string | null
+      sentAt: string | null
+    }>(`/executions/${executionId}/redeliver/${channelId}`, { method: 'POST' }),
+  getExecutionStreamUrl: (id: string) => {
+    const token = getStoredToken() || ''
+    return `/api/executions/${id}/stream?token=${encodeURIComponent(token)}`
+  },
+
+  // Settings (Prompt Global)
+  getPromptTemplate: () => request<PromptTemplateConfig>('/settings/prompt-template'),
+  updatePromptTemplate: (template: string | null) =>
+    request<PromptTemplateConfig>('/settings/prompt-template', {
+      method: 'PUT',
+      body: JSON.stringify({ template }),
+    }),
+  previewPrompt: (payload: {
+    promptTemplate?: string
+    credentialIds?: string[]
+    channelIds?: string[]
+    repositoryAccessMode?: RepositoryAccessMode
+    defaultRepositoryPermission?: RepositoryPermission
+    repositoryBindings?: AutomationRepositoryBinding[]
+    automationName?: string
+    automationSlug?: string
+    envelopeOverride?: string
+    artifactsEnabled?: boolean
+    artifactsPublicByDefault?: boolean
+  }) =>
+    request<PromptPreviewResult>('/settings/prompt-preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Code Repositories & Git Providers
+  listGitProviderTypes: () => request<GitProviderTypeMeta[]>('/repositories/provider-types'),
+  listGitProviders: () => request<GitProviderItem[]>('/repositories/providers'),
+  discoverGitProvider: (payload: {
+    providerType: GitProviderType
+    config: Record<string, unknown>
+    secrets: Record<string, unknown>
+  }) =>
+    request<{ ok: boolean; installations: GitInstallationInfo[] }>(
+      '/repositories/providers/discover',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  createGitProvider: (payload: {
+    providerType: GitProviderType
+    name: string
+    accountLogin?: string
+    accountType?: string
+    config: Record<string, unknown>
+    secrets: Record<string, unknown>
+  }) =>
+    request<GitProviderItem>('/repositories/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateGitProvider: (
+    id: string,
+    payload: {
+      name?: string
+      accountLogin?: string
+      accountType?: string
+      config?: Record<string, unknown>
+      secrets?: Record<string, unknown>
+      isActive?: boolean
+    },
+  ) =>
+    request<GitProviderItem>(`/repositories/providers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testGitProvider: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/repositories/providers/${id}/test`, {
+      method: 'POST',
+    }),
+  deleteGitProvider: (id: string) =>
+    request<{ deleted: boolean }>(`/repositories/providers/${id}`, {
+      method: 'DELETE',
+    }),
+  listRemoteRepositories: (providerId: string) =>
+    request<RemoteRepositoryItem[]>(`/repositories/providers/${providerId}/remote`),
+  listRepositories: () => request<CodeRepositoryListResponse>('/repositories'),
+  addRepositories: (payload: { gitProviderId: string; externalIds: string[] }) =>
+    request<{ addedCount: number; items: CodeRepositoryItem[] }>('/repositories/add', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  syncRepository: (id: string) =>
+    request<{ queued: boolean; id?: string }>(`/repositories/${id}/sync`, {
+      method: 'POST',
+    }),
+  syncAllRepositories: () =>
+    request<{ queuedCount: number }>('/repositories/sync-all', {
+      method: 'POST',
+    }),
+  deleteRepository: (id: string) =>
+    request<{ deleting: boolean; id: string }>(`/repositories/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Artifacts
+  listArtifacts: (filters?: {
+    automationId?: string
+    executionId?: string
+    isPublic?: 'true' | 'false'
+    search?: string
+  }) => {
+    const params = new URLSearchParams()
+    if (filters?.automationId) params.set('automationId', filters.automationId)
+    if (filters?.executionId) params.set('executionId', filters.executionId)
+    if (filters?.isPublic) params.set('isPublic', filters.isPublic)
+    if (filters?.search?.trim()) params.set('search', filters.search.trim())
+    const qs = params.toString()
+    return request<ArtifactSummary[]>(qs ? `/artifacts?${qs}` : '/artifacts')
+  },
+  getArtifact: (id: string) => request<ArtifactDetail>(`/artifacts/${id}`),
+  updateArtifactVisibility: (id: string, isPublic: boolean) =>
+    request<ArtifactDetail>(`/artifacts/${id}/visibility`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isPublic }),
+    }),
+  deleteArtifact: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/artifacts/${id}`, { method: 'DELETE' }),
+  getPublicArtifact: async (token: string): Promise<PublicArtifactDetail> => {
+    const response = await fetch(`/api/public/artifacts/${encodeURIComponent(token)}`, {
+      cache: 'no-store',
+    })
+    if (!response.ok) {
+      throw new Error('Artefato indisponível ou privado.')
+    }
+    return response.json() as Promise<PublicArtifactDetail>
+  },
+  getPublicExecutionArtifacts: async (token: string): Promise<PublicExecutionArtifactsResponse> => {
+    const response = await fetch(
+      `/api/public/executions/${encodeURIComponent(token)}/artifacts`,
+      { cache: 'no-store' },
+    )
+    if (!response.ok) {
+      throw new Error('Artefatos indisponíveis ou privados.')
+    }
+    return response.json() as Promise<PublicExecutionArtifactsResponse>
+  },
+}

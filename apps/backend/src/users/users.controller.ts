@@ -1,0 +1,45 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { AuthenticatedPrincipal, CurrentUser } from '../auth/current-user.decorator';
+import { Roles } from '../auth/roles.decorator';
+import { UserRole } from '../database/entities';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { UsersService } from './users.service';
+
+@ApiTags('Users')
+@ApiBearerAuth()
+@ApiSecurity('api-key')
+@Roles(UserRole.ADMIN)
+@Controller('users')
+export class UsersController {
+  constructor(private readonly usersService: UsersService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Listar todos os usuários (apenas ADMIN)' })
+  list() {
+    return this.usersService.list();
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Cadastrar novo usuário convidado (apenas ADMIN)' })
+  create(@Body() dto: CreateUserDto) {
+    return this.usersService.create(dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Atualizar nome, perfil, status ou redefinir senha (apenas ADMIN)' })
+  update(
+    @CurrentUser() actor: AuthenticatedPrincipal,
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.usersService.update(actor.userId, id, dto);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Remover um usuário (apenas ADMIN)' })
+  remove(@CurrentUser() actor: AuthenticatedPrincipal, @Param('id') id: string) {
+    return this.usersService.remove(actor.userId, id);
+  }
+}

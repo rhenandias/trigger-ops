@@ -1,0 +1,44 @@
+# ==============================================================================
+# Trigger Ops — Override de Desenvolvimento com Hot Reload (HMR)
+# Uso: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# ==============================================================================
+services:
+  api:
+    image: trigger-ops-backend-dev:local
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+      target: builder
+    command: ["npm", "run", "start:dev"]
+    environment:
+      NODE_ENV: development
+    volumes:
+      - ./apps/backend/src:/app/src
+
+  worker:
+    image: trigger-ops-backend-dev:local
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+      target: builder
+    command: ["npx", "nest", "start", "--watch", "--entryFile", "worker"]
+    environment:
+      NODE_ENV: development
+    volumes:
+      - ./apps/backend/src:/app/src
+
+  web:
+    image: trigger-ops-frontend-dev:local
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+      target: builder
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
+    environment:
+      VITE_API_TARGET: http://api:3000
+    ports: !override
+      - "${WEB_PORT:-8080}:5173"
+    volumes:
+      - ./apps/frontend/src:/app/src
+      - ./apps/frontend/index.html:/app/index.html
+      - ./apps/frontend/vite.config.ts:/app/vite.config.ts

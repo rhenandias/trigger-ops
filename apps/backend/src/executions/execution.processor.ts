@@ -1,0 +1,544 @@
+import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Job } from 'bullmq';
+import { ChildProcess, spawn } from 'child_process';
+import { mkdir, rm, writeFile } from 'fs/promises';
+import Redis from 'ioredis';
+import * as path from 'path';
+import { In, Repository } from 'typeorm';
+import { AiProvidersService } from '../ai-providers/ai-providers.service';
+import { ArtifactsService } from '../artifacts/artifacts.service';
+import { ChannelsService } from '../channels/channels.service';
+import { CredentialsService } from '../credentials/credentials.service';
+import {
+  Automation,
+  CodeRepository,
+  CodeRepositoryStatus,
+  Credential,
+  Execution,
+  ExecutionArtifact,
+  ExecutionMode,
+  ExecutionStatus,
+  RepositoryAccessMode,
+  RepositoryPermission,
+  TriggerType,
+} from '../database/entities';
+import {
+  RepositoriesService,
+  ResolvedExecutionRepository,
+} from '../repositories/repositories.service';
+import { composeFinalPrompt } from '../settings/prompt-composer.util';
+import { SettingsService } from '../settings/settings.service';
+import { EXEC_CANCEL_CHANNEL, EXEC_LOG_CHANNEL } from './executions.service';
+
+// eslint-disable-next-line no-control-regex
+const ANSI_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)/g;
+
+@Processor('automation-executions', { concurrency: 4 })
+export class ExecutionProcessor extends WorkerHost {
+  private readonly logger = new Logger(ExecutionProcessor.name);
+  private readonly redisPub: Redis;
+
+  constructor(
+    @InjectRepository(Execution)
+    private readonly executionsRepo: Repository<Execution>,
+    @InjectRepository(Automation)
+    private readonly automationsRepo: Repository<Automation>,
+    @InjectRepository(Credential)
+    private readonly credsRepo: Repository<Credential>,
+    @InjectRepository(CodeRepository)
+    private readonly codeReposRepo: Repository<CodeRepository>,
+    private readonly credentialsService: CredentialsService,
+    private readonly repositoriesService: RepositoriesService,
+    private readonly channelsService: ChannelsService,
+    private readonly aiProvidersService: AiProvidersService,
+    private readonly artifactsService: ArtifactsService,
+    private readonly settingsService: SettingsService,
+    private readonly configService: ConfigService,
+  ) {
+    super();
+    this.redisPub = this.createRedisClient();
+  }
+
+  private createRedisClient(): Redis {
+    return new Redis({
+      host: this.configService.get<string>('REDIS_HOST', 'redis'),
+      port: parseInt(this.configService.get<string>('REDIS_PORT', '6379'), 10),
+      password: this.configService.get<string>('REDIS_PASSWORD') || undefined,
+    });
+  }
+
+  async process(job: Job<{ executionId?: string; automationId?: string }>): Promise<void> {
+    let executionId = job.data.executionId;
+    let exec: Execution | null = null;
+
+    if (!executionId && job.data.automationId) {
+      const target = await this.automationsRepo.findOne({
+        where: { id: job.data.automationId },
+        relations: ['aiProvider'],
+      });
+      if (!target || !target.isEnabled || !target.cronEnabled) {
+        return;
+      }
+      const created = this.executionsRepo.create({
+        automationId: target.id,
+        triggerType: TriggerType.CRON,
+        triggeredBy: 'cron',
+        status: ExecutionStatus.QUEUED,
+        inputArgs: {},
+        aiProviderUsed: target.aiProvider?.slug ?? null,
+        aiModelUsed: target.aiModel ?? target.aiProvider?.defaultModel ?? null,
+        rawLogs: '',
+      });
+      exec = await this.executionsRepo.save(created);
+      executionId = exec.id;
+    } else if (executionId) {
+      exec = await this.executionsRepo.findOne({ where: { id: executionId } });
+    }
+
+    if (!exec || !executionId || exec.status === ExecutionStatus.CANCELED) {
+      return;
+    }
+
+    const automation = await this.automationsRepo.findOne({
+      where: { id: exec.automationId },
+      relations: [
+        'aiProvider',
+        'credentials',
+        'credentials.credential',
+        'channels',
+        'channels.channel',
+        'repositories',
+        'repositories.repository',
+      ],
+    });
+    if (!automation) {
+      exec.status = ExecutionStatus.FAILED;
+      exec.rawLogs = '[erro] Automação associada não encontrada.';
+      exec.finishedAt = new Date();
+      await this.executionsRepo.save(exec);
+      return;
+    }
+
+    const startedAt = new Date();
+    exec.status = ExecutionStatus.RUNNING;
+    exec.startedAt = startedAt;
+    await this.executionsRepo.save(exec);
+
+    const runDir = path.join('/tmp/runs', executionId);
+    const artifactsDir = path.join(runDir, 'artifacts');
+    await mkdir(runDir, { recursive: true, mode: 0o700 });
+    if (automation.artifactsEnabled) {
+      await mkdir(artifactsDir, { recursive: true, mode: 0o700 });
+    }
+
+    const cancelSub = this.createRedisClient();
+    let activeChild: ChildProcess | null = null;
+    let canceled = false;
+    const logLines: string[] = [];
+    let secretsToRedact: string[] = [];
+    let repoPathsToPrune: string[] = [];
+
+    const sanitizeLine = (raw: string): string => {
+      let cleaned = raw.replace(ANSI_RE, '').replace(/\r/g, '');
+      for (const secret of secretsToRedact) {
+        if (secret) {
+          cleaned = cleaned.split(secret).join('[REDACTED]');
+        }
+      }
+      return cleaned;
+    };
+
+    const emitLine = (raw: string) => {
+      const line = sanitizeLine(raw);
+      logLines.push(line);
+      this.redisPub
+        .publish(EXEC_LOG_CHANNEL(executionId), JSON.stringify({ event: 'line', line }))
+        .catch(() => undefined);
+    };
+
+    try {
+      await cancelSub.subscribe(EXEC_CANCEL_CHANNEL(executionId));
+      cancelSub.on('message', () => {
+        canceled = true;
+        emitLine('[!] Cancelamento solicitado pelo usuário...');
+        if (activeChild && !activeChild.killed) {
+          activeChild.kill('SIGINT');
+          setTimeout(() => {
+            if (activeChild && !activeChild.killed) {
+              activeChild.kill('SIGTERM');
+            }
+          }, 1500);
+        }
+      });
+
+      emitLine(`[trigger-ops] Iniciando automação "${automation.name}" (${automation.executionMode})`);
+
+      // Resolve credenciais vinculadas (IDs diretos + tags + seleções dinâmicas nos args)
+      const resolvedCreds = await this.resolveCredentials(automation, exec.inputArgs);
+      const prepared = await this.credentialsService.prepareRuntime(runDir, resolvedCreds);
+      secretsToRedact = [...prepared.secretsToRedact];
+
+      if (resolvedCreds.length > 0) {
+        emitLine(
+          `[trigger-ops] ${resolvedCreds.length} credencial(is) injetada(s) em ambiente efêmero.`,
+        );
+      }
+
+      // Resolve repositórios de código vinculados e gera tokens efêmeros escopados
+      const resolvedRepos = await this.resolveRepositories(automation);
+      const preparedRepos = await this.repositoriesService.prepareRuntimeForExecution(
+        runDir,
+        resolvedRepos,
+        prepared.env,
+      );
+      secretsToRedact.push(...preparedRepos.secretsToRedact);
+      repoPathsToPrune = preparedRepos.repoPathsToPrune;
+
+      if (resolvedRepos.length > 0) {
+        emitLine(
+          `[trigger-ops] ${resolvedRepos.length} repositório(s) de código disponibilizado(s) com autenticação efêmera.`,
+        );
+      }
+
+      // Variáveis de ambiente com parâmetros da automação
+      const runtimeEnv: Record<string, string> = {
+        ...prepared.env,
+        ...preparedRepos.env,
+        TRG_EXECUTION_ID: executionId,
+        TRG_AUTOMATION_SLUG: automation.slug,
+        TRG_RUN_DIR: runDir,
+        ...(automation.artifactsEnabled ? { TRG_ARTIFACTS_DIR: artifactsDir } : {}),
+      };
+      const extraVars: Record<string, unknown> = { ...exec.inputArgs };
+      const webhookPayload = exec.inputArgs?.webhook;
+      if (webhookPayload !== undefined) {
+        const webhookPath = path.join(runDir, 'webhook-payload.json');
+        await writeFile(webhookPath, JSON.stringify(webhookPayload, null, 2), { mode: 0o600 });
+        runtimeEnv.TRG_WEBHOOK_PAYLOAD_FILE = webhookPath;
+        extraVars['webhook.body'] =
+          typeof webhookPayload === 'string'
+            ? webhookPayload
+            : JSON.stringify(webhookPayload, null, 2);
+      }
+      for (const [k, v] of Object.entries(exec.inputArgs || {})) {
+        const envKey = `TRG_ARG_${k.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`;
+        runtimeEnv[envKey] = typeof v === 'object' ? JSON.stringify(v) : String(v ?? '');
+      }
+
+      let scriptOutput = '';
+      let exitCode = 0;
+
+      // Etapa 1: Execução de script Bash (se SCRIPT_ONLY ou HYBRID)
+      if (
+        automation.executionMode === ExecutionMode.SCRIPT_ONLY ||
+        automation.executionMode === ExecutionMode.HYBRID_SCRIPT_THEN_AI
+      ) {
+        if (!automation.scriptContent?.trim()) {
+          throw new Error('O modo selecionado exige conteúdo de script (scriptContent).');
+        }
+
+        const scriptPath = path.join(runDir, 'run.sh');
+        await writeFile(scriptPath, automation.scriptContent, { mode: 0o700 });
+        emitLine('[trigger-ops] Executando script Bash...');
+
+        const scriptResult = await this.runBashScript(
+          scriptPath,
+          runDir,
+          runtimeEnv,
+          automation.timeoutSec,
+          emitLine,
+          (child) => {
+            activeChild = child;
+          },
+        );
+        scriptOutput = scriptResult.output;
+        exitCode = scriptResult.exitCode;
+        extraVars.script_output = scriptOutput;
+
+        if (canceled) {
+          throw new Error('EXECUTION_CANCELED');
+        }
+
+        if (automation.executionMode === ExecutionMode.SCRIPT_ONLY) {
+          exec.exitCode = exitCode;
+          exec.aiResponse = scriptOutput.trim() || null;
+          exec.status = exitCode === 0 ? ExecutionStatus.SUCCESS : ExecutionStatus.FAILED;
+        } else if (exitCode === 0 && scriptOutput.includes('NO_ACTION')) {
+          emitLine('[trigger-ops] Script retornou NO_ACTION — IA não acionada (0 tokens).');
+          exec.exitCode = 0;
+          exec.aiResponse = 'Nenhuma anomalia detectada pelo script de coleta (NO_ACTION).';
+          exec.status = ExecutionStatus.SKIPPED;
+        }
+      }
+
+      // Etapa 2: Execução de IA (se AI_PROMPT ou HYBRID que não deu NO_ACTION)
+      const shouldRunAi =
+        !canceled &&
+        (automation.executionMode === ExecutionMode.AI_PROMPT ||
+          (automation.executionMode === ExecutionMode.HYBRID_SCRIPT_THEN_AI &&
+            exec.status !== ExecutionStatus.SKIPPED));
+
+      if (shouldRunAi) {
+        if (!automation.aiProvider) {
+          throw new Error('Nenhum provedor de IA vinculado a esta automação.');
+        }
+        if (!automation.promptTemplate?.trim()) {
+          throw new Error('O template de prompt (promptTemplate) está vazio.');
+        }
+
+        const envelopeTemplate = await this.settingsService.getRawPromptEnvelope();
+        const linkedChannels = (automation.channels ?? [])
+          .map((b) => b.channel)
+          .filter((c): c is NonNullable<typeof c> => Boolean(c));
+        const { finalPrompt: renderedPrompt } = composeFinalPrompt({
+          envelopeTemplate,
+          userPrompt: automation.promptTemplate,
+          automationName: automation.name,
+          automationSlug: automation.slug,
+          credentials: resolvedCreds,
+          channels: linkedChannels,
+          repositories: resolvedRepos,
+          webhookPayload,
+          artifactsEnabled: Boolean(automation.artifactsEnabled),
+          artifactsPublicByDefault: Boolean(
+            automation.artifactsEnabled && automation.artifactsPublicByDefault,
+          ),
+          extraVars,
+        });
+        const model = automation.aiModel || automation.aiProvider.defaultModel;
+        const driver = this.aiProvidersService.getDriver(automation.aiProvider.driver);
+
+        emitLine(
+          `[trigger-ops] Acionando provedor "${automation.aiProvider.slug}" (modelo: ${model || 'padrão'})...`,
+        );
+
+        const aiResult = await driver.execute({
+          prompt: renderedPrompt,
+          model,
+          workingDir: runDir,
+          env: runtimeEnv,
+          timeoutSec: automation.timeoutSec,
+          settings: { ...automation.aiProvider.settings, ...automation.aiOptions },
+          onLogLine: emitLine,
+          onSpawn: (child) => {
+            activeChild = child;
+          },
+        });
+
+        exec.exitCode = aiResult.exitCode;
+        exec.aiResponse = sanitizeLine(aiResult.responseText);
+        exec.structuredOutput = aiResult.structuredOutput ?? null;
+        exec.tokenUsage = aiResult.tokenUsage ?? null;
+
+        if (canceled || aiResult.status === 'CANCELED') {
+          exec.status = ExecutionStatus.CANCELED;
+        } else if (aiResult.status === 'SUCCESS') {
+          exec.status = ExecutionStatus.SUCCESS;
+        } else {
+          exec.status = ExecutionStatus.FAILED;
+        }
+      }
+    } catch (err) {
+      if (canceled || (err instanceof Error && err.message === 'EXECUTION_CANCELED')) {
+        exec.status = ExecutionStatus.CANCELED;
+        emitLine('[!] Execução cancelada.');
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        emitLine(`[erro] ${msg}`);
+        exec.status = ExecutionStatus.FAILED;
+        exec.aiResponse = exec.aiResponse || `Erro na execução: ${msg}`;
+        exec.exitCode = exec.exitCode ?? -1;
+      }
+    } finally {
+      const finishedAt = new Date();
+      exec.finishedAt = finishedAt;
+      exec.durationMs = finishedAt.getTime() - startedAt.getTime();
+      exec.rawLogs = logLines.join('\n');
+      await this.executionsRepo.save(exec);
+
+      // Coleta artefatos Markdown gerados em $TRG_ARTIFACTS_DIR antes de notificar os canais
+      let collectedArtifacts: ExecutionArtifact[] = [];
+      if (automation.artifactsEnabled && exec.status !== ExecutionStatus.CANCELED) {
+        try {
+          collectedArtifacts = await this.artifactsService.collectFromDirectory({
+            dir: artifactsDir,
+            execution: exec,
+            automation,
+            sanitize: sanitizeLine,
+            onLogLine: emitLine,
+          });
+        } catch (artErr) {
+          this.logger.error(
+            `Erro ao coletar artefatos da execução ${executionId}: ${
+              artErr instanceof Error ? artErr.message : String(artErr)
+            }`,
+          );
+        }
+      }
+
+      // Dispara notificações nos canais vinculados (Teams, Webhooks, etc.)
+      try {
+        await this.channelsService.deliverForExecution(
+          exec,
+          automation,
+          emitLine,
+          collectedArtifacts,
+        );
+        exec.rawLogs = logLines.join('\n');
+        await this.executionsRepo.save(exec);
+      } catch (deliverErr) {
+        this.logger.error(
+          `Erro inesperado ao notificar canais da execução ${executionId}: ${
+            deliverErr instanceof Error ? deliverErr.message : String(deliverErr)
+          }`,
+        );
+      }
+
+      await this.redisPub
+        .publish(
+          EXEC_LOG_CHANNEL(executionId),
+          JSON.stringify({ event: 'done', status: exec.status, exitCode: exec.exitCode }),
+        )
+        .catch(() => undefined);
+
+      cancelSub.unsubscribe().catch(() => undefined);
+      cancelSub.quit().catch(() => undefined);
+      await rm(runDir, { recursive: true, force: true }).catch(() => undefined);
+      if (repoPathsToPrune.length > 0) {
+        await this.repositoriesService.pruneWorktreesForPaths(repoPathsToPrune).catch(() => undefined);
+      }
+      this.logger.log(
+        `Execução ${executionId} (${automation.slug}) finalizada: ${exec.status} (${exec.durationMs}ms)`,
+      );
+    }
+  }
+
+  private async resolveCredentials(
+    automation: Automation,
+    inputArgs: Record<string, unknown>,
+  ): Promise<Credential[]> {
+    const map = new Map<string, Credential>();
+
+    for (const binding of automation.credentials ?? []) {
+      if (binding.credential) {
+        map.set(binding.credential.id, binding.credential);
+      } else if (binding.tagFilter) {
+        const tagged = await this.credsRepo
+          .createQueryBuilder('c')
+          .where(':tag = ANY(c.tags)', { tag: binding.tagFilter })
+          .getMany();
+        for (const c of tagged) map.set(c.id, c);
+      }
+    }
+
+    // Credenciais selecionadas dinamicamente nos parâmetros de execução
+    const dynamicIds: string[] = [];
+    for (const def of automation.argsSchema ?? []) {
+      const type = String(def.type || '');
+      const name = String(def.name || '');
+      if (type === 'select_credential' || type === 'multi_select_credential') {
+        const val = inputArgs?.[name];
+        if (typeof val === 'string' && val && val !== 'all') {
+          dynamicIds.push(val);
+        } else if (Array.isArray(val)) {
+          for (const item of val) {
+            if (typeof item === 'string' && item) dynamicIds.push(item);
+          }
+        }
+      }
+    }
+
+    if (dynamicIds.length > 0) {
+      const extra = await this.credsRepo.find({ where: { id: In(dynamicIds) } });
+      for (const c of extra) map.set(c.id, c);
+    }
+
+    return Array.from(map.values());
+  }
+
+  private async resolveRepositories(
+    automation: Automation,
+  ): Promise<ResolvedExecutionRepository[]> {
+    const mode = automation.repositoryAccessMode ?? RepositoryAccessMode.NONE;
+    if (mode === RepositoryAccessMode.NONE) {
+      return [];
+    }
+
+    if (mode === RepositoryAccessMode.ALL) {
+      const allReady = await this.codeReposRepo.find({
+        where: { status: In([CodeRepositoryStatus.READY, CodeRepositoryStatus.SYNCING]) },
+        order: { fullName: 'ASC' },
+      });
+      const defaultPerm = automation.defaultRepositoryPermission ?? RepositoryPermission.READ_ONLY;
+      return allReady.map((repository) => ({
+        repository,
+        permission: defaultPerm,
+      }));
+    }
+
+    const result: ResolvedExecutionRepository[] = [];
+    for (const binding of automation.repositories ?? []) {
+      if (
+        binding.repository &&
+        (binding.repository.status === CodeRepositoryStatus.READY ||
+          binding.repository.status === CodeRepositoryStatus.SYNCING)
+      ) {
+        result.push({
+          repository: binding.repository,
+          permission: binding.permission ?? RepositoryPermission.READ_ONLY,
+        });
+      }
+    }
+    return result;
+  }
+
+  private runBashScript(
+    scriptPath: string,
+    cwd: string,
+    env: Record<string, string>,
+    timeoutSec: number,
+    onLine: (line: string) => void,
+    onSpawn: (child: ChildProcess) => void,
+  ): Promise<{ output: string; exitCode: number }> {
+    return new Promise((resolve) => {
+      const child = spawn('bash', [scriptPath], {
+        cwd,
+        env: { ...process.env, ...env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      onSpawn(child);
+
+      const collected: string[] = [];
+      const timer = setTimeout(() => {
+        onLine(`[timeout] Script excedeu o limite de ${timeoutSec}s.`);
+        child.kill('SIGTERM');
+      }, timeoutSec * 1000);
+
+      const handleData = (chunk: Buffer, prefix = '') => {
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+          if (line.length > 0) {
+            collected.push(line);
+            onLine(`${prefix}${line}`);
+          }
+        }
+      };
+
+      child.stdout.on('data', (c: Buffer) => handleData(c));
+      child.stderr.on('data', (c: Buffer) => handleData(c, '[stderr] '));
+
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        onLine(`[erro] Falha ao iniciar bash: ${err.message}`);
+        resolve({ output: err.message, exitCode: -1 });
+      });
+
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ output: collected.join('\n'), exitCode: code ?? -1 });
+      });
+    });
+  }
+}
