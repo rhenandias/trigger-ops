@@ -92,9 +92,10 @@ export function buildCredentialsPromptContext(credentials: Credential[]): string
     } else if (cred.type === CredentialType.UPTIME_KUMA) {
       const baseUrl = cred.metadata?.baseUrl ? `, url: \`${String(cred.metadata.baseUrl)}\`` : '';
       const insecure = String(cred.metadata?.allowInsecureTls || '') === 'true';
+      const curlCmd = insecure ? 'curl -fsSL -k' : 'curl -fsSL';
       lines.push(`- **${cred.name}** (tipo: UPTIME_KUMA, slug: \`${cred.slug}\`${baseUrl})`);
       lines.push(
-        `  - Variáveis \`UPTIME_KUMA_URL\` e \`UPTIME_KUMA_API_KEY\` já configuradas no ambiente.${insecure ? ' Certificado autoassinado permitido: use `curl -k`.' : ''}`,
+        `  - Variáveis \`UPTIME_KUMA_URL\` e \`UPTIME_KUMA_API_KEY\` já configuradas. Para consultar métricas e status dos monitores use \`${curlCmd} -u ":$UPTIME_KUMA_API_KEY" "$UPTIME_KUMA_URL/metrics"\`.`,
       );
     } else if (cred.type === CredentialType.PORTAINER) {
       const baseUrl = cred.metadata?.baseUrl ? `, url: \`${String(cred.metadata.baseUrl)}\`` : '';

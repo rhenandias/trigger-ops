@@ -24,39 +24,73 @@ const execFileAsync = promisify(execFile);
 
 function httpGetWithTlsOption(
   rawUrl: string,
-  options: { headers?: Record<string, string>; allowInsecureTls?: boolean; timeoutMs?: number },
-): Promise<{ status: number; ok: boolean; body: string }> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(rawUrl);
-    const isHttps = parsed.protocol === 'https:';
-    const lib = isHttps ? https : http;
-    const req = lib.request(
-      parsed,
-      {
-        method: 'GET',
-        headers: options.headers,
-        timeout: options.timeoutMs ?? 10000,
-        ...(isHttps && options.allowInsecureTls ? { rejectUnauthorized: false } : {}),
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
+  options: {
+    headers?: Record<string, string>;
+    allowInsecureTls?: boolean;
+    timeoutMs?: number;
+    maxRedirects?: number;
+  },
+): Promise<{ status: number; ok: boolean; body: string; finalUrl: string }> {
+  const maxRedirects = options.maxRedirects ?? 5;
+
+  const requestOnce = (
+    targetUrl: string,
+    redirectsRemaining: number,
+    headers?: Record<string, string>,
+  ): Promise<{ status: number; ok: boolean; body: string; finalUrl: string }> =>
+    new Promise((resolve, reject) => {
+      const parsed = new URL(targetUrl);
+      const isHttps = parsed.protocol === 'https:';
+      const lib = isHttps ? https : http;
+      const req = lib.request(
+        parsed,
+        {
+          method: 'GET',
+          headers,
+          timeout: options.timeoutMs ?? 10000,
+          ...(isHttps && options.allowInsecureTls ? { rejectUnauthorized: false } : {}),
+        },
+        (res) => {
           const status = res.statusCode ?? 0;
-          resolve({
-            status,
-            ok: status >= 200 && status < 300,
-            body: Buffer.concat(chunks).toString('utf8'),
+          const location = res.headers.location;
+
+          if (
+            [301, 302, 303, 307, 308].includes(status) &&
+            location &&
+            redirectsRemaining > 0
+          ) {
+            res.resume();
+            const nextUrl = new URL(location, parsed);
+            const forwardedHeaders =
+              nextUrl.origin === parsed.origin ? headers : undefined;
+            resolve(
+              requestOnce(nextUrl.toString(), redirectsRemaining - 1, forwardedHeaders),
+            );
+            return;
+          }
+
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            resolve({
+              status,
+              ok: status >= 200 && status < 300,
+              body: Buffer.concat(chunks).toString('utf8'),
+              finalUrl: parsed.toString(),
+            });
           });
-        });
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy(new Error(`Timeout após ${(options.timeoutMs ?? 10000) / 1000}s em ${rawUrl}`));
+        },
+      );
+      req.on('timeout', () => {
+        req.destroy(
+          new Error(`Timeout após ${(options.timeoutMs ?? 10000) / 1000}s em ${targetUrl}`),
+        );
+      });
+      req.on('error', reject);
+      req.end();
     });
-    req.on('error', reject);
-    req.end();
-  });
+
+  return requestOnce(rawUrl, maxRedirects, options.headers);
 }
 
 export interface PreparedRuntimeCredentials {
@@ -243,14 +277,39 @@ export class CredentialsService {
         ok = true;
         message = `Supabase CLI autenticado (${stdout.split('\n').length} linhas retornadas)`;
       } else if (cred.type === CredentialType.UPTIME_KUMA) {
-        const baseUrl = String(cred.metadata?.baseUrl || '').trim();
+        const baseUrl = String(cred.metadata?.baseUrl || '').trim().replace(/\/$/, '');
         const allowInsecureTls = String(cred.metadata?.allowInsecureTls || '') === 'true';
+        const apiKey = (env.UPTIME_KUMA_API_KEY || '').trim();
         if (!baseUrl) {
           throw new Error('URL do Uptime Kuma não configurada.');
         }
-        const res = await httpGetWithTlsOption(baseUrl, { allowInsecureTls, timeoutMs: 8000 });
-        ok = res.ok;
-        message = `HTTP ${res.status} em ${baseUrl}${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+
+        if (apiKey) {
+          const basicPair = apiKey.includes(':') ? apiKey : `:${apiKey}`;
+          const authHeader = `Basic ${Buffer.from(basicPair, 'utf8').toString('base64')}`;
+          const metricsUrl = `${baseUrl}/metrics`;
+          const res = await httpGetWithTlsOption(metricsUrl, {
+            headers: { Authorization: authHeader },
+            allowInsecureTls,
+            timeoutMs: 10000,
+          });
+          ok = res.ok;
+          if (res.ok) {
+            const monitorMatches = res.body.match(/^monitor_status\{/gm);
+            const countInfo = monitorMatches
+              ? ` (${monitorMatches.length} registro(s) de monitor retornados)`
+              : '';
+            message = `Uptime Kuma autenticado em ${metricsUrl}${countInfo}${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+          } else if (res.status === 401 || res.status === 403) {
+            message = `HTTP ${res.status} em ${metricsUrl} — API Key inválida ou sem permissão.`;
+          } else {
+            message = `HTTP ${res.status} em ${metricsUrl}`;
+          }
+        } else {
+          const res = await httpGetWithTlsOption(baseUrl, { allowInsecureTls, timeoutMs: 8000 });
+          ok = res.ok;
+          message = `HTTP ${res.status} em ${baseUrl}${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+        }
       } else if (cred.type === CredentialType.PORTAINER) {
         const baseUrl = String(cred.metadata?.baseUrl || '').trim().replace(/\/$/, '');
         const allowInsecureTls = String(cred.metadata?.allowInsecureTls || '') === 'true';
@@ -385,8 +444,10 @@ export class CredentialsService {
         if (secrets.token) env.GH_TOKEN = String(secrets.token);
         if (cred.metadata?.orgOrOwner) env.GH_OWNER = String(cred.metadata.orgOrOwner);
       } else if (cred.type === CredentialType.UPTIME_KUMA) {
-        if (cred.metadata?.baseUrl) env.UPTIME_KUMA_URL = String(cred.metadata.baseUrl);
-        if (secrets.apiKey) env.UPTIME_KUMA_API_KEY = String(secrets.apiKey);
+        if (cred.metadata?.baseUrl) {
+          env.UPTIME_KUMA_URL = String(cred.metadata.baseUrl).trim().replace(/\/$/, '');
+        }
+        if (secrets.apiKey) env.UPTIME_KUMA_API_KEY = String(secrets.apiKey).trim();
         if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
           env.UPTIME_KUMA_INSECURE_TLS = 'true';
         }
