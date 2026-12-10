@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import Redis from 'ioredis';
 import { Observable } from 'rxjs';
 import { Repository } from 'typeorm';
-import { Execution, ExecutionStatus } from '../database/entities';
+import { Execution, ExecutionStatus, TriggerType } from '../database/entities';
 
 export const EXEC_LOG_CHANNEL = (id: string) => `trg:exec:log:${id}`;
 export const EXEC_CANCEL_CHANNEL = (id: string) => `trg:exec:cancel:${id}`;
@@ -29,18 +29,34 @@ export class ExecutionsService {
     });
   }
 
-  async list(filters?: { automationId?: string; status?: ExecutionStatus; limit?: number }) {
+  async list(filters?: {
+    automationId?: string;
+    status?: ExecutionStatus;
+    triggerType?: TriggerType;
+    search?: string;
+    limit?: number;
+  }) {
     const qb = this.executionsRepo
       .createQueryBuilder('exec')
       .leftJoinAndSelect('exec.automation', 'automation')
       .orderBy('exec.createdAt', 'DESC')
-      .take(Math.min(filters?.limit || 50, 200));
+      .take(Math.min(filters?.limit || 100, 300));
 
     if (filters?.automationId) {
       qb.andWhere('exec.automationId = :automationId', { automationId: filters.automationId });
     }
     if (filters?.status) {
       qb.andWhere('exec.status = :status', { status: filters.status });
+    }
+    if (filters?.triggerType) {
+      qb.andWhere('exec.triggerType = :triggerType', { triggerType: filters.triggerType });
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(automation.name) LIKE :q OR LOWER(automation.slug) LIKE :q OR LOWER(CAST(exec.id AS text)) LIKE :q)',
+        { q },
+      );
     }
 
     const rows = await qb.getMany();

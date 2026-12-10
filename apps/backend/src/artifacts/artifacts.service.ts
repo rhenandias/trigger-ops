@@ -149,7 +149,7 @@ export class ArtifactsService {
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim().toLowerCase()}%`;
       qb.andWhere(
-        '(LOWER(artifact.title) LIKE :q OR LOWER(artifact.filename) LIKE :q OR LOWER(automation.name) LIKE :q)',
+        '(LOWER(artifact.title) LIKE :q OR LOWER(artifact.filename) LIKE :q OR LOWER(automation.name) LIKE :q OR LOWER(automation.slug) LIKE :q)',
         { q },
       );
     }

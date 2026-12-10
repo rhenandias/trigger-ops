@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Check,
@@ -10,9 +10,13 @@ import {
   Globe,
   Lock,
   RefreshCw,
-  Search,
   Trash2,
 } from 'lucide-react'
+import {
+  DataListToolbar,
+  type FilterFieldDefinition,
+} from '@/components/data-list-toolbar'
+import { hasActiveFilters } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
@@ -44,14 +48,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import {
   Table,
@@ -94,8 +90,7 @@ export function ArtifactsPage() {
   const [automations, setAutomations] = useState<AutomationItem[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [automationFilter, setAutomationFilter] = useState<string>('ALL')
-  const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'PUBLIC' | 'PRIVATE'>('ALL')
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [copiedContent, setCopiedContent] = useState(false)
@@ -104,12 +99,38 @@ export function ArtifactsPage() {
   const [viewerLoading, setViewerLoading] = useState(false)
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactDetail | null>(null)
 
+  const filterDefinitions = useMemo<FilterFieldDefinition[]>(
+    () => [
+      {
+        key: 'visibility',
+        label: 'Visibilidade',
+        allLabel: 'Qualquer visibilidade',
+        options: [
+          { value: 'PUBLIC', label: 'Somente públicos' },
+          { value: 'PRIVATE', label: 'Somente privados' },
+        ],
+      },
+      {
+        key: 'automationId',
+        label: 'Automação',
+        allLabel: 'Todas as automações',
+        options: automations.map((auto) => ({
+          value: auto.id,
+          label: auto.name,
+        })),
+      },
+    ],
+    [automations],
+  )
+
   const loadData = async () => {
     setLoading(true)
     try {
+      const visibilityFilter = filterValues.visibility
+      const automationFilter = filterValues.automationId
       const [artList, autoList] = await Promise.all([
         api.listArtifacts({
-          automationId: automationFilter === 'ALL' ? undefined : automationFilter,
+          automationId: automationFilter || undefined,
           isPublic:
             visibilityFilter === 'PUBLIC'
               ? 'true'
@@ -132,7 +153,7 @@ export function ArtifactsPage() {
       loadData()
     }, 150)
     return () => clearTimeout(timer)
-  }, [automationFilter, visibilityFilter, search])
+  }, [filterValues, search])
 
   const handleTogglePublic = async (item: ArtifactSummary, nextPublic: boolean) => {
     setTogglingId(item.id)
@@ -184,10 +205,7 @@ export function ArtifactsPage() {
     }
   }
 
-  const selectedAutomationLabel =
-    automationFilter === 'ALL'
-      ? 'Todas as automações'
-      : automations.find((a) => a.id === automationFilter)?.name ?? 'Automação'
+  const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
 
   return (
     <div className="space-y-6">
@@ -207,56 +225,14 @@ export function ArtifactsPage() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Buscar por título, arquivo ou automação..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-
-        <Select
-          value={automationFilter}
-          onValueChange={(v) => setAutomationFilter(v || 'ALL')}
-        >
-          <SelectTrigger className="w-[220px]">
-            <SelectValue>{selectedAutomationLabel}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">Todas as automações</SelectItem>
-            {automations.map((auto) => (
-              <SelectItem key={auto.id} value={auto.id}>
-                {auto.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={visibilityFilter}
-          onValueChange={(v) =>
-            setVisibilityFilter((v as 'ALL' | 'PUBLIC' | 'PRIVATE') || 'ALL')
-          }
-        >
-          <SelectTrigger className="w-[180px]">
-            <SelectValue>
-              {visibilityFilter === 'ALL'
-                ? 'Qualquer visibilidade'
-                : visibilityFilter === 'PUBLIC'
-                  ? 'Somente públicos'
-                  : 'Somente privados'}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">Qualquer visibilidade</SelectItem>
-            <SelectItem value="PUBLIC">Somente públicos</SelectItem>
-            <SelectItem value="PRIVATE">Somente privados</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      <DataListToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por título, arquivo, automação ou slug..."
+        filters={filterDefinitions}
+        filterValues={filterValues}
+        onFilterValuesChange={setFilterValues}
+      />
 
       {viewMode === 'table' ? (
         <Card>
@@ -291,7 +267,9 @@ export function ArtifactsPage() {
                       colSpan={6}
                       className="py-8 text-center text-sm text-muted-foreground"
                     >
-                      Nenhum artefato encontrado.
+                      {isFiltering
+                        ? 'Nenhum artefato encontrado para a busca ou filtros aplicados.'
+                        : 'Nenhum artefato encontrado.'}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -439,7 +417,11 @@ export function ArtifactsPage() {
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
             <FileText className="mb-3 size-10 text-muted-foreground/50" />
-            <p className="text-sm font-medium">Nenhum artefato encontrado</p>
+            <p className="text-sm font-medium">
+              {isFiltering
+                ? 'Nenhum artefato encontrado para a busca ou filtros aplicados'
+                : 'Nenhum artefato encontrado'}
+            </p>
             <p className="mt-1 max-w-md text-xs text-muted-foreground">
               Habilite a geração de artefatos em uma automação para que os agentes salvem documentos Markdown detalhados separadamente das notificações.
             </p>

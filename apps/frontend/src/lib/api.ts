@@ -683,8 +683,30 @@ export const api = {
     }),
 
   // Executions
-  listExecutions: (status?: ExecutionStatus) =>
-    request<ExecutionSummary[]>(status ? `/executions?status=${status}` : '/executions'),
+  listExecutions: (
+    filters?:
+      | ExecutionStatus
+      | {
+          automationId?: string
+          status?: ExecutionStatus
+          triggerType?: string
+          search?: string
+          limit?: number
+        },
+  ) => {
+    if (!filters) return request<ExecutionSummary[]>('/executions')
+    if (typeof filters === 'string') {
+      return request<ExecutionSummary[]>(`/executions?status=${encodeURIComponent(filters)}`)
+    }
+    const params = new URLSearchParams()
+    if (filters.automationId) params.set('automationId', filters.automationId)
+    if (filters.status) params.set('status', filters.status)
+    if (filters.triggerType) params.set('triggerType', filters.triggerType)
+    if (filters.search?.trim()) params.set('search', filters.search.trim())
+    if (filters.limit) params.set('limit', String(filters.limit))
+    const qs = params.toString()
+    return request<ExecutionSummary[]>(qs ? `/executions?${qs}` : '/executions')
+  },
   getExecution: (id: string) => request<ExecutionDetail>(`/executions/${id}`),
   cancelExecution: (id: string) =>
     request<{ id: string; status: string }>(`/executions/${id}/cancel`, { method: 'POST' }),
