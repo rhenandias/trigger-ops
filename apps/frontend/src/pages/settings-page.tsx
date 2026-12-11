@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Image as ImageIcon,
   KeyRound,
   Loader2,
   Palette,
@@ -80,6 +81,11 @@ import {
 } from '@/contexts/branding-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import {
+  COLOR_THEMES,
+  DEFAULT_COLOR_THEME,
+  type ColorThemeId,
+} from '@/lib/color-themes'
+import {
   api,
   type ApiKeyItem,
   type CreatedApiKey,
@@ -102,7 +108,7 @@ const ROLE_OPTION_LABELS: Record<UserRole, string> = {
 
 export function SettingsPage() {
   const { user: currentUser } = useAuth()
-  const { branding, loadingBranding, updateBranding } = useBranding()
+  const { branding, colorTheme, loadingBranding, updateBranding } = useBranding()
   const [searchParams, setSearchParams] = useSearchParams()
   const isAdmin = currentUser?.role === 'ADMIN'
   const currentUserId = currentUser?.userId || currentUser?.id
@@ -118,8 +124,9 @@ export function SettingsPage() {
   }, [searchParams])
 
   // Estado Identidade Visual (White Label)
+  const [brandingSubTab, setBrandingSubTab] = useState<'logos' | 'colors'>('logos')
   const [savingBrandingSlot, setSavingBrandingSlot] = useState<
-    'showLogin' | 'loginLogo' | 'menuExpanded' | 'menuCollapsed' | null
+    'colorTheme' | 'showLogin' | 'loginLogo' | 'menuExpanded' | 'menuCollapsed' | null
   >(null)
   const [brandingMsg, setBrandingMsg] = useState<{
     type: 'ok' | 'error'
@@ -165,6 +172,43 @@ export function SettingsPage() {
 
   const userIds = useMemo(() => users.map((u) => u.id), [users])
   const usersSelection = useRowSelection(userIds, 'settings_users')
+
+  const neutralThemes = useMemo(
+    () => COLOR_THEMES.filter((t) => t.category === 'neutral'),
+    [],
+  )
+  const accentThemes = useMemo(
+    () => COLOR_THEMES.filter((t) => t.category === 'accent'),
+    [],
+  )
+  const activeColorThemeMeta = useMemo(
+    () => COLOR_THEMES.find((t) => t.id === colorTheme) ?? COLOR_THEMES[0],
+    [colorTheme],
+  )
+
+  const handleSelectColorTheme = async (nextTheme: ColorThemeId) => {
+    if (nextTheme === colorTheme) return
+    setSavingBrandingSlot('colorTheme')
+    setBrandingMsg(null)
+    try {
+      await updateBranding({ colorTheme: nextTheme })
+      const meta = COLOR_THEMES.find((t) => t.id === nextTheme)
+      setBrandingMsg({
+        type: 'ok',
+        text:
+          nextTheme === DEFAULT_COLOR_THEME
+            ? 'Tema de cores restaurado para o padrão do sistema.'
+            : `Tema de cores alterado para "${meta?.label || nextTheme}".`,
+      })
+    } catch (err) {
+      setBrandingMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao atualizar tema de cores.',
+      })
+    } finally {
+      setSavingBrandingSlot(null)
+    }
+  }
 
   const readFileAsDataUrl = (file: File): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -939,267 +983,429 @@ export function SettingsPage() {
           {loadingBranding ? (
             <LoadingState compact />
           ) : (
-            <>
-              <Card>
-                <CardHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <CardTitle className="text-base">Logo da Tela de Login</CardTitle>
-                      <CardDescription>
-                        Logo principal exibido na página inicial de autenticação. Recomenda-se uma imagem retangular horizontal contendo ícone e nome da empresa (PNG, SVG, WEBP ou JPG até 2 MB).
-                      </CardDescription>
-                    </div>
-                    <Badge variant={branding.loginLogoDataUrl ? 'secondary' : 'outline'}>
-                      {branding.loginLogoDataUrl ? 'Personalizado' : 'Padrão do sistema'}
-                    </Badge>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="flex items-center justify-between gap-4 rounded-lg border bg-muted/20 p-3.5">
-                    <div className="space-y-0.5">
-                      <Label
-                        htmlFor="show-login-logo"
-                        className="cursor-pointer text-sm font-medium"
-                      >
-                        Exibir logo na tela de login
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        Quando desativado, o card de login é exibido sem nenhuma imagem de marca no cabeçalho.
-                      </p>
-                    </div>
-                    <Switch
-                      id="show-login-logo"
-                      checked={branding.showLoginLogo}
-                      disabled={!isAdmin || savingBrandingSlot !== null}
-                      onCheckedChange={handleToggleShowLoginLogo}
-                      aria-label="Exibir logo na tela de login"
-                    />
-                  </div>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Identidade Visual (White Label)</CardTitle>
+                <CardDescription>
+                  Personalize o tema global de cores da interface e as imagens de logotipo exibidas na tela de login e na barra de menu.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Tabs
+                  value={brandingSubTab}
+                  onValueChange={(val) => setBrandingSubTab(val as 'logos' | 'colors')}
+                  className="space-y-5"
+                >
+                  <TabsList>
+                    <TabsTrigger value="logos" className="gap-2">
+                      <ImageIcon className="size-4 text-sky-600 dark:text-sky-400" />
+                      Imagens de Logotipo
+                    </TabsTrigger>
+                    <TabsTrigger value="colors" className="gap-2">
+                      <Palette className="size-4 text-pink-600 dark:text-pink-400" />
+                      Tema de Cores
+                    </TabsTrigger>
+                  </TabsList>
 
-                  <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/30 p-6">
-                    <div
-                      className={`transition-opacity ${
-                        branding.showLoginLogo ? 'opacity-100' : 'opacity-40'
-                      }`}
-                    >
-                      <img
-                        src={
-                          branding.loginLogoDataUrl ||
-                          (document.documentElement.classList.contains('dark')
-                            ? defaultLoginLogoDark
-                            : defaultLoginLogoLight)
-                        }
-                        alt="Pré-visualização do logo da tela de login"
-                        className="mx-auto block max-h-16 w-auto max-w-xs object-contain"
-                      />
-                    </div>
-                    {!branding.showLoginLogo && (
-                      <Badge variant="outline" className="text-[11px] text-muted-foreground">
-                        Oculto atualmente na tela de login
-                      </Badge>
-                    )}
-                  </div>
-
-                  <input
-                    ref={loginLogoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                    className="hidden"
-                    onChange={(e) => handleUploadBrandingImage(e, 'loginLogo')}
-                  />
-
-                  {isAdmin ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={savingBrandingSlot !== null}
-                        onClick={() => loginLogoInputRef.current?.click()}
-                      >
-                        {savingBrandingSlot === 'loginLogo' ? (
-                          <Loader2 className="mr-2 size-4 animate-spin" />
-                        ) : (
-                          <Upload className="mr-2 size-4" />
-                        )}
-                        Enviar nova imagem
-                      </Button>
-
-                      {branding.loginLogoDataUrl && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={savingBrandingSlot !== null}
-                          onClick={() => handleResetBrandingImage('loginLogo')}
+                  <TabsContent value="colors" className="space-y-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-muted/15 p-4">
+                      <div className="space-y-0.5">
+                        <h3 className="text-sm font-medium">Paleta Global da Plataforma</h3>
+                        <p className="text-xs text-muted-foreground">
+                          Presets oficiais do Shadcn UI em OKLCH aplicados em tempo real nos modos Claro e Escuro.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant={colorTheme !== DEFAULT_COLOR_THEME ? 'secondary' : 'outline'}
+                          className="gap-1.5"
                         >
-                          <RotateCcw className="mr-2 size-4" />
-                          Remover e restaurar padrão
+                          <span
+                            aria-hidden="true"
+                            className="size-2.5 rounded-full border border-black/15 dark:border-white/20"
+                            style={{ backgroundColor: activeColorThemeMeta.swatchLight }}
+                          />
+                          {activeColorThemeMeta.label}
+                        </Badge>
+                        {isAdmin && colorTheme !== DEFAULT_COLOR_THEME && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingBrandingSlot !== null}
+                            onClick={() => handleSelectColorTheme(DEFAULT_COLOR_THEME)}
+                          >
+                            <RotateCcw className="mr-1.5 size-3.5" />
+                            Restaurar padrão
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <Label className="text-xs font-medium text-muted-foreground">
+                        Cores de Destaque
+                      </Label>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                        {accentThemes.map((theme) => {
+                          const isSelected = colorTheme === theme.id
+                          return (
+                            <button
+                              key={theme.id}
+                              type="button"
+                              disabled={!isAdmin || savingBrandingSlot !== null}
+                              onClick={() => handleSelectColorTheme(theme.id)}
+                              aria-pressed={isSelected}
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
+                                isSelected
+                                  ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary'
+                                  : 'bg-background hover:bg-muted/60'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="size-4 shrink-0 rounded-full border border-black/15 shadow-2xs dark:border-white/20"
+                                  style={{ backgroundColor: theme.swatchLight }}
+                                />
+                                <span className="truncate">{theme.label}</span>
+                              </span>
+                              {isSelected && (
+                                <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <Label className="text-xs font-medium text-muted-foreground">
+                        Tons Neutros
+                      </Label>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                        {neutralThemes.map((theme) => {
+                          const isSelected = colorTheme === theme.id
+                          return (
+                            <button
+                              key={theme.id}
+                              type="button"
+                              disabled={!isAdmin || savingBrandingSlot !== null}
+                              onClick={() => handleSelectColorTheme(theme.id)}
+                              aria-pressed={isSelected}
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
+                                isSelected
+                                  ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary'
+                                  : 'bg-background hover:bg-muted/60'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="size-4 shrink-0 rounded-full border border-black/15 shadow-2xs dark:border-white/20"
+                                  style={{ backgroundColor: theme.swatchLight }}
+                                />
+                                <span className="truncate">{theme.label}</span>
+                              </span>
+                              {isSelected && (
+                                <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-4 py-3">
+                      <span className="text-xs text-muted-foreground">
+                        Pré-visualização dos componentes com o tema ativo:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Button type="button" size="sm">
+                          Ação principal
                         </Button>
+                        <Button type="button" variant="outline" size="sm">
+                          Secundário
+                        </Button>
+                        <Badge>Tag primária</Badge>
+                        <div className="flex items-center gap-1.5">
+                          <Switch checked aria-label="Exemplo de switch ativo" />
+                          <Checkbox checked aria-label="Exemplo de checkbox marcado" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {!isAdmin && (
+                      <p className="text-xs text-muted-foreground">
+                        Apenas administradores podem alterar o tema de cores da plataforma.
+                      </p>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent value="logos" className="space-y-6">
+                    <div className="space-y-4 rounded-lg border p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <h3 className="text-sm font-semibold">Logo da Tela de Login</h3>
+                          <p className="text-xs text-muted-foreground">
+                            Logo principal exibido na página inicial de autenticação. Recomenda-se uma imagem retangular horizontal contendo ícone e nome da empresa (PNG, SVG, WEBP ou JPG até 2 MB).
+                          </p>
+                        </div>
+                        <Badge variant={branding.loginLogoDataUrl ? 'secondary' : 'outline'}>
+                          {branding.loginLogoDataUrl ? 'Personalizado' : 'Padrão do sistema'}
+                        </Badge>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 rounded-lg border bg-muted/20 p-3.5">
+                        <div className="space-y-0.5">
+                          <Label
+                            htmlFor="show-login-logo"
+                            className="cursor-pointer text-sm font-medium"
+                          >
+                            Exibir logo na tela de login
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            Quando desativado, o card de login é exibido sem nenhuma imagem de marca no cabeçalho.
+                          </p>
+                        </div>
+                        <Switch
+                          id="show-login-logo"
+                          checked={branding.showLoginLogo}
+                          disabled={!isAdmin || savingBrandingSlot !== null}
+                          onCheckedChange={handleToggleShowLoginLogo}
+                          aria-label="Exibir logo na tela de login"
+                        />
+                      </div>
+
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/30 p-6">
+                        <div
+                          className={`transition-opacity ${
+                            branding.showLoginLogo ? 'opacity-100' : 'opacity-40'
+                          }`}
+                        >
+                          <img
+                            src={
+                              branding.loginLogoDataUrl ||
+                              (document.documentElement.classList.contains('dark')
+                                ? defaultLoginLogoDark
+                                : defaultLoginLogoLight)
+                            }
+                            alt="Pré-visualização do logo da tela de login"
+                            className="mx-auto block max-h-16 w-auto max-w-xs object-contain"
+                          />
+                        </div>
+                        {!branding.showLoginLogo && (
+                          <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                            Oculto atualmente na tela de login
+                          </Badge>
+                        )}
+                      </div>
+
+                      <input
+                        ref={loginLogoInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => handleUploadBrandingImage(e, 'loginLogo')}
+                      />
+
+                      {isAdmin ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingBrandingSlot !== null}
+                            onClick={() => loginLogoInputRef.current?.click()}
+                          >
+                            {savingBrandingSlot === 'loginLogo' ? (
+                              <Loader2 className="mr-2 size-4 animate-spin" />
+                            ) : (
+                              <Upload className="mr-2 size-4" />
+                            )}
+                            Enviar nova imagem
+                          </Button>
+
+                          {branding.loginLogoDataUrl && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingBrandingSlot !== null}
+                              onClick={() => handleResetBrandingImage('loginLogo')}
+                            >
+                              <RotateCcw className="mr-2 size-4" />
+                              Remover e restaurar padrão
+                            </Button>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          Apenas administradores podem personalizar a identidade visual.
+                        </p>
                       )}
                     </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Apenas administradores podem personalizar a identidade visual.
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
 
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Logo da Barra de Menu</CardTitle>
-                  <CardDescription>
-                    Ícone quadrado exibido permanentemente no topo da barra lateral, ao lado de &quot;Trigger Ops&quot; e &quot;Orquestração &amp; Agentes&quot;. Você pode configurar imagens independentes para o menu expandido e para o menu comprimido.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {/* Versão Expandida */}
-                    <div className="flex flex-col justify-between space-y-4 rounded-lg border p-4">
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-medium">Versão Expandida</h3>
-                            <p className="text-xs text-muted-foreground">
-                              Exibida quando o menu lateral está aberto.
-                            </p>
-                          </div>
-                          <Badge
-                            variant={branding.menuExpandedLogoDataUrl ? 'secondary' : 'outline'}
-                          >
-                            {branding.menuExpandedLogoDataUrl ? 'Personalizado' : 'Padrão'}
-                          </Badge>
-                        </div>
+                    <div className="space-y-4 rounded-lg border p-4">
+                      <div className="space-y-0.5">
+                        <h3 className="text-sm font-semibold">Logo da Barra de Menu</h3>
+                        <p className="text-xs text-muted-foreground">
+                          Ícone quadrado exibido permanentemente no topo da barra lateral, ao lado de &quot;Trigger Ops&quot; e &quot;Orquestração &amp; Agentes&quot;. Você pode configurar imagens independentes para o menu expandido e para o menu comprimido.
+                        </p>
+                      </div>
 
-                        <div className="flex items-center justify-center rounded-md border border-dashed bg-muted/30 p-4">
-                          <div className="flex items-center gap-2 rounded-md border bg-sidebar px-3 py-2 shadow-xs">
-                            <img
-                              src={branding.menuExpandedLogoDataUrl || defaultSquareLogo}
-                              alt="Pré-visualização do logo do menu expandido"
-                              className="size-8 shrink-0 rounded-md object-contain"
-                            />
-                            <div className="grid text-left text-sm leading-tight">
-                              <span className="font-semibold">Trigger Ops</span>
-                              <span className="text-xs text-muted-foreground">
-                                Orquestração &amp; Agentes
-                              </span>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {/* Versão Expandida */}
+                        <div className="flex flex-col justify-between space-y-4 rounded-lg border bg-muted/10 p-4">
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <h4 className="text-sm font-medium">Versão Expandida</h4>
+                                <p className="text-xs text-muted-foreground">
+                                  Exibida quando o menu lateral está aberto.
+                                </p>
+                              </div>
+                              <Badge
+                                variant={
+                                  branding.menuExpandedLogoDataUrl ? 'secondary' : 'outline'
+                                }
+                              >
+                                {branding.menuExpandedLogoDataUrl ? 'Personalizado' : 'Padrão'}
+                              </Badge>
+                            </div>
+
+                            <div className="flex items-center justify-center rounded-md border border-dashed bg-muted/30 p-4">
+                              <div className="flex items-center gap-2 rounded-md border bg-sidebar px-3 py-2 shadow-xs">
+                                <img
+                                  src={branding.menuExpandedLogoDataUrl || defaultSquareLogo}
+                                  alt="Pré-visualização do logo do menu expandido"
+                                  className="size-8 shrink-0 rounded-md object-contain"
+                                />
+                                <div className="grid text-left text-sm leading-tight">
+                                  <span className="font-semibold">Trigger Ops</span>
+                                  <span className="text-xs text-muted-foreground">
+                                    Orquestração &amp; Agentes
+                                  </span>
+                                </div>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </div>
 
-                      <input
-                        ref={menuExpandedInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                        className="hidden"
-                        onChange={(e) => handleUploadBrandingImage(e, 'menuExpanded')}
-                      />
+                          <input
+                            ref={menuExpandedInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                            className="hidden"
+                            onChange={(e) => handleUploadBrandingImage(e, 'menuExpanded')}
+                          />
 
-                      {isAdmin && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={savingBrandingSlot !== null}
-                            onClick={() => menuExpandedInputRef.current?.click()}
-                          >
-                            {savingBrandingSlot === 'menuExpanded' ? (
-                              <Loader2 className="mr-2 size-4 animate-spin" />
-                            ) : (
-                              <Upload className="mr-2 size-4" />
-                            )}
-                            Enviar imagem
-                          </Button>
-                          {branding.menuExpandedLogoDataUrl && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={savingBrandingSlot !== null}
-                              onClick={() => handleResetBrandingImage('menuExpanded')}
-                            >
-                              <RotateCcw className="mr-2 size-4" />
-                              Restaurar padrão
-                            </Button>
+                          {isAdmin && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={savingBrandingSlot !== null}
+                                onClick={() => menuExpandedInputRef.current?.click()}
+                              >
+                                {savingBrandingSlot === 'menuExpanded' ? (
+                                  <Loader2 className="mr-2 size-4 animate-spin" />
+                                ) : (
+                                  <Upload className="mr-2 size-4" />
+                                )}
+                                Enviar imagem
+                              </Button>
+                              {branding.menuExpandedLogoDataUrl && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={savingBrandingSlot !== null}
+                                  onClick={() => handleResetBrandingImage('menuExpanded')}
+                                >
+                                  <RotateCcw className="mr-2 size-4" />
+                                  Restaurar padrão
+                                </Button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
 
-                    {/* Versão Comprimida */}
-                    <div className="flex flex-col justify-between space-y-4 rounded-lg border p-4">
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-medium">Versão Comprimida</h3>
-                            <p className="text-xs text-muted-foreground">
-                              Exibida quando o menu lateral está recolhido em modo ícone.
-                            </p>
+                        {/* Versão Comprimida */}
+                        <div className="flex flex-col justify-between space-y-4 rounded-lg border bg-muted/10 p-4">
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <h4 className="text-sm font-medium">Versão Comprimida</h4>
+                                <p className="text-xs text-muted-foreground">
+                                  Exibida quando o menu lateral está recolhido em modo ícone.
+                                </p>
+                              </div>
+                              <Badge
+                                variant={
+                                  branding.menuCollapsedLogoDataUrl ? 'secondary' : 'outline'
+                                }
+                              >
+                                {branding.menuCollapsedLogoDataUrl ? 'Personalizado' : 'Padrão'}
+                              </Badge>
+                            </div>
+
+                            <div className="flex items-center justify-center rounded-md border border-dashed bg-muted/30 p-4">
+                              <div className="flex size-12 items-center justify-center rounded-md border bg-sidebar shadow-xs">
+                                <img
+                                  src={branding.menuCollapsedLogoDataUrl || defaultSquareLogo}
+                                  alt="Pré-visualização do logo do menu comprimido"
+                                  className="size-8 shrink-0 rounded-md object-contain"
+                                />
+                              </div>
+                            </div>
                           </div>
-                          <Badge
-                            variant={branding.menuCollapsedLogoDataUrl ? 'secondary' : 'outline'}
-                          >
-                            {branding.menuCollapsedLogoDataUrl ? 'Personalizado' : 'Padrão'}
-                          </Badge>
-                        </div>
 
-                        <div className="flex items-center justify-center rounded-md border border-dashed bg-muted/30 p-4">
-                          <div className="flex size-12 items-center justify-center rounded-md border bg-sidebar shadow-xs">
-                            <img
-                              src={branding.menuCollapsedLogoDataUrl || defaultSquareLogo}
-                              alt="Pré-visualização do logo do menu comprimido"
-                              className="size-8 shrink-0 rounded-md object-contain"
-                            />
-                          </div>
-                        </div>
-                      </div>
+                          <input
+                            ref={menuCollapsedInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                            className="hidden"
+                            onChange={(e) => handleUploadBrandingImage(e, 'menuCollapsed')}
+                          />
 
-                      <input
-                        ref={menuCollapsedInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                        className="hidden"
-                        onChange={(e) => handleUploadBrandingImage(e, 'menuCollapsed')}
-                      />
-
-                      {isAdmin && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={savingBrandingSlot !== null}
-                            onClick={() => menuCollapsedInputRef.current?.click()}
-                          >
-                            {savingBrandingSlot === 'menuCollapsed' ? (
-                              <Loader2 className="mr-2 size-4 animate-spin" />
-                            ) : (
-                              <Upload className="mr-2 size-4" />
-                            )}
-                            Enviar imagem
-                          </Button>
-                          {branding.menuCollapsedLogoDataUrl && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={savingBrandingSlot !== null}
-                              onClick={() => handleResetBrandingImage('menuCollapsed')}
-                            >
-                              <RotateCcw className="mr-2 size-4" />
-                              Restaurar padrão
-                            </Button>
+                          {isAdmin && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={savingBrandingSlot !== null}
+                                onClick={() => menuCollapsedInputRef.current?.click()}
+                              >
+                                {savingBrandingSlot === 'menuCollapsed' ? (
+                                  <Loader2 className="mr-2 size-4 animate-spin" />
+                                ) : (
+                                  <Upload className="mr-2 size-4" />
+                                )}
+                                Enviar imagem
+                              </Button>
+                              {branding.menuCollapsedLogoDataUrl && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={savingBrandingSlot !== null}
+                                  onClick={() => handleResetBrandingImage('menuCollapsed')}
+                                >
+                                  <RotateCcw className="mr-2 size-4" />
+                                  Restaurar padrão
+                                </Button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
+                      </div>
                     </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </>
+                  </TabsContent>
+                </Tabs>
+              </CardContent>
+            </Card>
           )}
         </TabsContent>
 
