@@ -32,6 +32,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -65,6 +66,8 @@ import { CliTerminalPanel } from '@/components/cli-terminal-panel'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/contexts/auth-context'
+import { usePersistedListFilters } from '@/contexts/list-state-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
   type AiModelInfo,
@@ -115,8 +118,8 @@ export function ProvidersPage() {
   const [scanning, setScanning] = useState(false)
   const [viewMode, setViewMode] = useViewMode('providers', 'table')
   const [pageError, setPageError] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
+  const { search, setSearch, filterValues, setFilterValues } =
+    usePersistedListFilters('providers')
 
   // Modal de configuração, instalação/autenticação e teste
   const [activeProvider, setActiveProvider] = useState<AiProviderItem | null>(null)
@@ -503,6 +506,16 @@ export function ProvidersPage() {
   }, [providers, search, filterValues])
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
+  const visibleIds = useMemo(() => filteredProviders.map((p) => p.id), [filteredProviders])
+  const {
+    selectedCount,
+    isSelected,
+    toggleOne,
+    toggleAllVisible,
+    allVisibleSelected,
+    someVisibleSelected,
+    clearSelection,
+  } = useRowSelection(visibleIds, 'providers')
 
   return (
     <div className="space-y-6">
@@ -541,6 +554,8 @@ export function ProvidersPage() {
         filters={filterDefinitions}
         filterValues={filterValues}
         onFilterValuesChange={setFilterValues}
+        selectedCount={selectedCount}
+        onClearSelection={clearSelection}
       />
 
       {viewMode === 'table' ? (
@@ -561,6 +576,15 @@ export function ProvidersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      onCheckedChange={() => toggleAllVisible()}
+                      disabled={loading || filteredProviders.length === 0}
+                      aria-label="Selecionar todos os provedores de IA listados"
+                    />
+                  </TableHead>
                   <TableHead>Provedor</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Versão / Binário</TableHead>
@@ -572,13 +596,13 @@ export function ProvidersPage() {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={7}>
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
                 ) : filteredProviders.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
                       {isFiltering
                         ? 'Nenhum provedor de IA encontrado para a busca ou filtros aplicados.'
                         : 'Nenhum provedor de IA disponível.'}
@@ -588,9 +612,17 @@ export function ProvidersPage() {
                   filteredProviders.map((p) => (
                     <TableRow
                       key={p.id}
+                      data-state={isSelected(p.id) ? 'selected' : undefined}
                       className="cursor-pointer hover:bg-muted/50"
                       onClick={() => openProviderModal(p)}
                     >
+                      <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(p.id)}
+                          onCheckedChange={(checked) => toggleOne(p.id, Boolean(checked))}
+                          aria-label={`Selecionar provedor ${p.name}`}
+                        />
+                      </TableCell>
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                           <Bot className="size-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
@@ -638,13 +670,22 @@ export function ProvidersPage() {
           {filteredProviders.map((p) => (
             <Card
               key={p.id}
-              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+              className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
+                isSelected(p.id) ? 'ring-2 ring-primary/40' : ''
+              }`}
               onClick={() => openProviderModal(p)}
             >
               <CardHeader className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(p.id)}
+                          onCheckedChange={(checked) => toggleOne(p.id, Boolean(checked))}
+                          aria-label={`Selecionar provedor ${p.name}`}
+                        />
+                      </div>
                       <Bot className="size-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                       <CardTitle className="text-base">{p.name}</CardTitle>
                     </div>
@@ -712,7 +753,7 @@ export function ProvidersPage() {
                 onValueChange={(v) => setModalTab(v as ProviderModalTab)}
                 className="space-y-4"
               >
-                <TabsList className="grid w-full grid-cols-3">
+                <TabsList className="w-full md:grid md:grid-cols-3">
                   <TabsTrigger value="setup">Instalação & Conta</TabsTrigger>
                   <TabsTrigger value="config">Configurações</TabsTrigger>
                   <TabsTrigger value="test">Testar Agente</TabsTrigger>

@@ -20,6 +20,7 @@ export class ExecutionsController {
   @ApiQuery({ name: 'automationId', required: false })
   @ApiQuery({ name: 'status', enum: ExecutionStatus, required: false })
   @ApiQuery({ name: 'triggerType', enum: TriggerType, required: false })
+  @ApiQuery({ name: 'hasArtifacts', enum: ['true', 'false'], required: false })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiOperation({ summary: 'Lista o histórico de execuções' })
@@ -27,6 +28,7 @@ export class ExecutionsController {
     @Query('automationId') automationId?: string,
     @Query('status') status?: ExecutionStatus,
     @Query('triggerType') triggerType?: TriggerType,
+    @Query('hasArtifacts') hasArtifacts?: string,
     @Query('search') search?: string,
     @Query('limit') limit?: string,
   ) {
@@ -34,6 +36,8 @@ export class ExecutionsController {
       automationId,
       status,
       triggerType,
+      hasArtifacts:
+        hasArtifacts === 'true' ? true : hasArtifacts === 'false' ? false : undefined,
       search,
       limit: limit ? parseInt(limit, 10) : undefined,
     });

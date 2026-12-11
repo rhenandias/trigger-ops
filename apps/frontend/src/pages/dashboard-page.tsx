@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Bot,
@@ -9,8 +9,21 @@ import {
   History,
   KeyRound,
   MessageSquare,
+  Trash2,
 } from 'lucide-react'
+import { SelectionCountBadge } from '@/components/data-list-toolbar'
 import { LoadingState } from '@/components/loading-state'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,6 +33,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -29,6 +43,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useAuth } from '@/contexts/auth-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
 import { api, type ExecutionSummary } from '@/lib/api'
 import { renderStatusBadge } from '@/pages/executions-page'
 
@@ -46,6 +62,9 @@ function formatBytes(bytes: number): string {
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
+
   const [automationsCount, setAutomationsCount] = useState(0)
   const [credsCount, setCredsCount] = useState(0)
   const [reposCount, setReposCount] = useState(0)
@@ -57,32 +76,76 @@ export function DashboardPage() {
   const [recentExecs, setRecentExecs] = useState<ExecutionSummary[]>([])
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    Promise.all([
-      api.listAutomations().catch(() => []),
-      api.listCredentials().catch(() => []),
-      api.listRepositories().catch(() => ({
-        items: [],
-        summary: { totalCount: 0, readyCount: 0, totalDiskBytes: 0, baseDir: '/data/repos' },
-      })),
-      api.listAiProviders().catch(() => []),
-      api.listChannels().catch(() => []),
-      api.listArtifacts().catch(() => []),
-      api.listExecutions().catch(() => []),
-    ])
-      .then(([automations, creds, reposRes, providers, channels, artifacts, execs]) => {
-        setAutomationsCount(automations.filter((a) => a.isEnabled).length)
-        setCredsCount(creds.length)
-        setReposCount(reposRes.summary.totalCount)
-        setReposDiskBytes(reposRes.summary.totalDiskBytes)
-        setProvidersCount(providers.filter((p) => p.status?.authenticated).length)
-        setChannelsCount(channels.filter((c) => c.isEnabled).length)
-        setArtifactsCount(artifacts.length)
-        setPublicArtifactsCount(artifacts.filter((a) => a.isPublic).length)
-        setRecentExecs(execs.slice(0, 6))
-      })
-      .finally(() => setLoading(false))
+  const visibleIds = useMemo(() => recentExecs.map((ex) => ex.id), [recentExecs])
+  const {
+    selectedIds,
+    selectedCount,
+    isSelected,
+    toggleOne,
+    toggleAllVisible,
+    allVisibleSelected,
+    someVisibleSelected,
+    removeSelected,
+    clearSelection,
+  } = useRowSelection(visibleIds, 'dashboard_executions')
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true)
+    try {
+      const [automations, creds, reposRes, providers, channels, artifacts, execs] =
+        await Promise.all([
+          api.listAutomations().catch(() => []),
+          api.listCredentials().catch(() => []),
+          api.listRepositories().catch(() => ({
+            items: [],
+            summary: { totalCount: 0, readyCount: 0, totalDiskBytes: 0, baseDir: '/data/repos' },
+          })),
+          api.listAiProviders().catch(() => []),
+          api.listChannels().catch(() => []),
+          api.listArtifacts().catch(() => []),
+          api.listExecutions().catch(() => []),
+        ])
+      setAutomationsCount(automations.filter((a) => a.isEnabled).length)
+      setCredsCount(creds.length)
+      setReposCount(reposRes.summary.totalCount)
+      setReposDiskBytes(reposRes.summary.totalDiskBytes)
+      setProvidersCount(providers.filter((p) => p.status?.authenticated).length)
+      setChannelsCount(channels.filter((c) => c.isEnabled).length)
+      setArtifactsCount(artifacts.length)
+      setPublicArtifactsCount(artifacts.filter((a) => a.isPublic).length)
+      setRecentExecs(execs.slice(0, 10))
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
+  useEffect(() => {
+    void loadDashboard()
+  }, [loadDashboard])
+
+  const openExecutionDetail = (id: string, tab?: 'artifacts') => {
+    const target = tab ? `/executions/${id}?tab=${tab}` : `/executions/${id}`
+    navigate(target, {
+      state: {
+        fromPath: '/',
+        fromLabel: 'Dashboard',
+        fromListKey: 'dashboard_executions',
+        snapshot: {
+          search: '',
+          filterValues: {},
+          selectedIds: [...selectedIds],
+        },
+      },
+    })
+  }
+
+  const handleDeleteExecution = async (id: string) => {
+    await api.deleteExecution(id)
+    removeSelected(id)
+    await loadDashboard()
+  }
+
+  const totalCols = canEdit ? 9 : 8
 
   return (
     <div className="space-y-6">
@@ -241,67 +304,162 @@ export function DashboardPage() {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div>
             <CardTitle className="text-base">Últimas Execuções</CardTitle>
             <CardDescription>
               Acompanhe execuções manuais, agendadas e via webhook em tempo real.
             </CardDescription>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            render={<Link to="/executions" />}
-          >
-            Ver histórico completo
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <SelectionCountBadge
+              selectedCount={selectedCount}
+              onClearSelection={clearSelection}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              nativeButton={false}
+              render={<Link to="/executions" />}
+            >
+              Ver histórico completo
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <Checkbox
+                    checked={allVisibleSelected}
+                    indeterminate={someVisibleSelected}
+                    onCheckedChange={() => toggleAllVisible()}
+                    disabled={loading || recentExecs.length === 0}
+                    aria-label="Selecionar todas as execuções recentes"
+                  />
+                </TableHead>
                 <TableHead>Automação</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Artefatos</TableHead>
                 <TableHead>Gatilho</TableHead>
+                <TableHead>Provedor / Modelo</TableHead>
+                <TableHead>Duração</TableHead>
                 <TableHead>Data</TableHead>
+                {canEdit && <TableHead className="w-12 text-right" />}
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={4}>
+                  <TableCell colSpan={totalCols}>
                     <LoadingState compact />
                   </TableCell>
                 </TableRow>
               ) : recentExecs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={totalCols} className="text-center text-sm text-muted-foreground">
                     Nenhuma execução realizada ainda.
                   </TableCell>
                 </TableRow>
               ) : (
-                recentExecs.map((ex) => (
-                  <TableRow
-                    key={ex.id}
-                    className="cursor-pointer hover:bg-muted/50"
-                    onClick={() => navigate(`/executions/${ex.id}`)}
-                  >
-                    <TableCell className="font-medium">
-                      <div className="flex items-center gap-2">
-                        <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                        <span>{ex.automationName}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>{renderStatusBadge(ex.status)}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{ex.triggerType}</Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {new Date(ex.createdAt).toLocaleString('pt-BR')}
-                    </TableCell>
-                  </TableRow>
-                ))
+                recentExecs.map((ex) => {
+                  const artCount = ex.artifactsCount ?? 0
+                  return (
+                    <TableRow
+                      key={ex.id}
+                      data-state={isSelected(ex.id) ? 'selected' : undefined}
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => openExecutionDetail(ex.id)}
+                    >
+                      <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(ex.id)}
+                          onCheckedChange={(checked) => toggleOne(ex.id, Boolean(checked))}
+                          aria-label={`Selecionar execução de ${ex.automationName}`}
+                        />
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                          <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          <div>
+                            <div>{ex.automationName}</div>
+                            {ex.automationSlug && (
+                              <div className="font-mono text-xs font-normal text-muted-foreground">
+                                {ex.automationSlug}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell>{renderStatusBadge(ex.status)}</TableCell>
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        {artCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openExecutionDetail(ex.id, 'artifacts')}
+                            title="Abrir aba de artefatos desta execução"
+                            className="inline-flex items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Badge
+                              variant="secondary"
+                              className="cursor-pointer gap-1 text-fuchsia-700 transition-colors hover:bg-fuchsia-500/20 dark:text-fuchsia-400"
+                            >
+                              <FileText className="size-3" />
+                              {artCount} {artCount === 1 ? 'artefato' : 'artefatos'}
+                            </Badge>
+                          </button>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">{ex.triggerType}</Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {ex.aiProviderUsed
+                          ? `${ex.aiProviderUsed} · ${ex.aiModelUsed || 'padrão'}`
+                          : 'Script puro'}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {ex.durationMs !== null ? `${(ex.durationMs / 1000).toFixed(1)}s` : '—'}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {new Date(ex.createdAt).toLocaleString('pt-BR')}
+                      </TableCell>
+                      {canEdit && (
+                        <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                          <AlertDialog>
+                            <AlertDialogTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label="Remover execução"
+                                  title="Remover execução"
+                                >
+                                  <Trash2 className="size-4 text-destructive" />
+                                </Button>
+                              }
+                            />
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>Remover execução do histórico?</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  O registro da execução de <strong>{ex.automationName}</strong> será removido do histórico visível.
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                <AlertDialogAction onClick={() => handleDeleteExecution(ex.id)}>
+                                  Remover
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  )
+                })
               )}
             </TableBody>
           </Table>

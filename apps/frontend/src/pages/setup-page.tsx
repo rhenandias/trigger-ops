@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Activity, AlertCircle, ShieldCheck } from "lucide-react";
+import { AlertCircle, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,9 +13,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/auth-context";
+import {
+  defaultLoginLogoDark,
+  defaultLoginLogoLight,
+  useBranding,
+} from "@/contexts/branding-context";
 
 export function SetupPage() {
   const { completeSetup } = useAuth();
+  const { branding } = useBranding();
   const navigate = useNavigate();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -23,6 +29,15 @@ export function SetupPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [isDark, setIsDark] = useState(
+    () => localStorage.getItem("trigger_ops_theme") === "dark",
+  );
+
+  useEffect(() => {
+    const darkPref = localStorage.getItem("trigger_ops_theme") === "dark";
+    document.documentElement.classList.toggle("dark", darkPref);
+    setIsDark(darkPref);
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -52,18 +67,26 @@ export function SetupPage() {
     }
   };
 
+  const resolvedLoginLogo =
+    branding.loginLogoDataUrl ||
+    (isDark ? defaultLoginLogoDark : defaultLoginLogoLight);
+
   return (
     <div className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
       <Card className="w-full max-w-md">
-        <CardHeader className="space-y-2">
-          <div className="flex items-center gap-2">
-            <div className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Activity className="size-4" />
+        <CardHeader className="space-y-3">
+          {branding.showLoginLogo && (
+            <div className="flex w-full items-center justify-center pt-1">
+              <img
+                src={resolvedLoginLogo}
+                alt="Logo da aplicação"
+                className="mx-auto block max-h-14 w-auto max-w-full object-contain"
+              />
             </div>
-            <div>
-              <CardTitle className="text-lg">Configuração Inicial</CardTitle>
-              <CardDescription>Trigger Ops — Primeiro Acesso</CardDescription>
-            </div>
+          )}
+          <div className={branding.showLoginLogo ? "text-center" : ""}>
+            <CardTitle className="text-lg">Configuração Inicial</CardTitle>
+            <CardDescription>Primeiro Acesso</CardDescription>
           </div>
           <p className="text-xs text-muted-foreground">
             Crie a conta de administrador principal. Após esta etapa, novos

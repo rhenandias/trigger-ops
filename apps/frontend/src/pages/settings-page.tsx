@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Check,
   Copy,
   ExternalLink,
   KeyRound,
+  Loader2,
+  Palette,
   Plus,
   RotateCcw,
   Save,
   Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   Users,
 } from 'lucide-react'
+import { SelectionCountBadge } from '@/components/data-list-toolbar'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -35,6 +39,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -68,6 +73,13 @@ import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/contexts/auth-context'
 import {
+  defaultLoginLogoDark,
+  defaultLoginLogoLight,
+  defaultSquareLogo,
+  useBranding,
+} from '@/contexts/branding-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
+import {
   api,
   type ApiKeyItem,
   type CreatedApiKey,
@@ -90,11 +102,32 @@ const ROLE_OPTION_LABELS: Record<UserRole, string> = {
 
 export function SettingsPage() {
   const { user: currentUser } = useAuth()
+  const { branding, loadingBranding, updateBranding } = useBranding()
   const [searchParams, setSearchParams] = useSearchParams()
   const isAdmin = currentUser?.role === 'ADMIN'
   const currentUserId = currentUser?.userId || currentUser?.id
   const initialTab = searchParams.get('tab') || 'api-keys'
   const [activeTab, setActiveTab] = useState<string>(initialTab)
+
+  useEffect(() => {
+    const urlTab = searchParams.get('tab') || 'api-keys'
+    if (urlTab !== activeTab) {
+      setActiveTab(urlTab)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+
+  // Estado Identidade Visual (White Label)
+  const [savingBrandingSlot, setSavingBrandingSlot] = useState<
+    'showLogin' | 'loginLogo' | 'menuExpanded' | 'menuCollapsed' | null
+  >(null)
+  const [brandingMsg, setBrandingMsg] = useState<{
+    type: 'ok' | 'error'
+    text: string
+  } | null>(null)
+  const loginLogoInputRef = useRef<HTMLInputElement | null>(null)
+  const menuExpandedInputRef = useRef<HTMLInputElement | null>(null)
+  const menuCollapsedInputRef = useRef<HTMLInputElement | null>(null)
 
   // Estado Prompt Global
   const [promptConfig, setPromptConfig] = useState<PromptTemplateConfig | null>(null)
@@ -126,6 +159,124 @@ export function SettingsPage() {
   const [newUserRole, setNewUserRole] = useState<UserRole>('OPERATOR')
   const [creatingUser, setCreatingUser] = useState(false)
   const [userError, setUserError] = useState<string | null>(null)
+
+  const keyIds = useMemo(() => keys.map((k) => k.id), [keys])
+  const keysSelection = useRowSelection(keyIds, 'settings_apikeys')
+
+  const userIds = useMemo(() => users.map((u) => u.id), [users])
+  const usersSelection = useRowSelection(userIds, 'settings_users')
+
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (file.size > 2 * 1024 * 1024) {
+        reject(new Error('A imagem excede o limite máximo de 2 MB.'))
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          resolve(reader.result)
+        } else {
+          reject(new Error('Não foi possível ler o arquivo selecionado.'))
+        }
+      }
+      reader.onerror = () => reject(new Error('Erro ao processar arquivo de imagem.'))
+      reader.readAsDataURL(file)
+    })
+
+  const handleToggleShowLoginLogo = async (checked: boolean) => {
+    setSavingBrandingSlot('showLogin')
+    setBrandingMsg(null)
+    try {
+      await updateBranding({ showLoginLogo: checked })
+      setBrandingMsg({
+        type: 'ok',
+        text: checked
+          ? 'Exibição do logo ativada na tela de login.'
+          : 'Logo ocultado na tela de login.',
+      })
+    } catch (err) {
+      setBrandingMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao atualizar configuração.',
+      })
+    } finally {
+      setSavingBrandingSlot(null)
+    }
+  }
+
+  const handleUploadBrandingImage = async (
+    e: ChangeEvent<HTMLInputElement>,
+    slot: 'loginLogo' | 'menuExpanded' | 'menuCollapsed',
+  ) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setSavingBrandingSlot(slot)
+    setBrandingMsg(null)
+    try {
+      const dataUrl = await readFileAsDataUrl(file)
+      if (slot === 'loginLogo') {
+        await updateBranding({ loginLogoDataUrl: dataUrl })
+        setBrandingMsg({ type: 'ok', text: 'Logo da tela de login atualizado com sucesso.' })
+      } else if (slot === 'menuExpanded') {
+        await updateBranding({ menuExpandedLogoDataUrl: dataUrl })
+        setBrandingMsg({
+          type: 'ok',
+          text: 'Logo do menu (versão expandida) atualizado com sucesso.',
+        })
+      } else {
+        await updateBranding({ menuCollapsedLogoDataUrl: dataUrl })
+        setBrandingMsg({
+          type: 'ok',
+          text: 'Logo do menu (versão comprimida) atualizado com sucesso.',
+        })
+      }
+    } catch (err) {
+      setBrandingMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao enviar imagem.',
+      })
+    } finally {
+      setSavingBrandingSlot(null)
+    }
+  }
+
+  const handleResetBrandingImage = async (
+    slot: 'loginLogo' | 'menuExpanded' | 'menuCollapsed',
+  ) => {
+    setSavingBrandingSlot(slot)
+    setBrandingMsg(null)
+    try {
+      if (slot === 'loginLogo') {
+        await updateBranding({ loginLogoDataUrl: null })
+        setBrandingMsg({
+          type: 'ok',
+          text: 'Logo da tela de login restaurado para o padrão do sistema.',
+        })
+      } else if (slot === 'menuExpanded') {
+        await updateBranding({ menuExpandedLogoDataUrl: null })
+        setBrandingMsg({
+          type: 'ok',
+          text: 'Logo do menu (versão expandida) restaurado para o padrão do sistema.',
+        })
+      } else {
+        await updateBranding({ menuCollapsedLogoDataUrl: null })
+        setBrandingMsg({
+          type: 'ok',
+          text: 'Logo do menu (versão comprimida) restaurado para o padrão do sistema.',
+        })
+      }
+    } catch (err) {
+      setBrandingMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao restaurar imagem padrão.',
+      })
+    } finally {
+      setSavingBrandingSlot(null)
+    }
+  }
 
   const loadKeys = async () => {
     setLoadingKeys(true)
@@ -251,6 +402,7 @@ export function SettingsPage() {
   const handleRevokeKey = async (id: string) => {
     try {
       await api.revokeApiKey(id)
+      keysSelection.removeSelected(id)
       await loadKeys()
     } catch (err) {
       setKeyError(err instanceof Error ? err.message : 'Erro ao revogar API Key.')
@@ -311,6 +463,7 @@ export function SettingsPage() {
     setUserError(null)
     try {
       await api.deleteUser(id)
+      usersSelection.removeSelected(id)
       await loadUsers()
     } catch (err) {
       setUserError(err instanceof Error ? err.message : 'Erro ao remover usuário.')
@@ -322,7 +475,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Configurações</h1>
         <p className="text-sm text-muted-foreground">
-          Gerencie chaves de API para integrações externas e o controle de usuários do sistema.
+          Gerencie chaves de API, modelo global de prompt, identidade visual (White Label) e usuários do sistema.
         </p>
       </div>
 
@@ -342,6 +495,10 @@ export function SettingsPage() {
           <TabsTrigger value="prompt" className="gap-2">
             <Sparkles className="size-4 text-violet-600 dark:text-violet-400" />
             Prompt Global
+          </TabsTrigger>
+          <TabsTrigger value="branding" className="gap-2">
+            <Palette className="size-4 text-pink-600 dark:text-pink-400" />
+            Identidade Visual
           </TabsTrigger>
           {isAdmin && (
             <TabsTrigger value="users" className="gap-2">
@@ -433,6 +590,10 @@ export function SettingsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <SelectionCountBadge
+                  selectedCount={keysSelection.selectedCount}
+                  onClearSelection={keysSelection.clearSelection}
+                />
                 <ViewModeToggle value={keysViewMode} onChange={setKeysViewMode} />
                 <Button
                   variant="outline"
@@ -504,6 +665,15 @@ export function SettingsPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={keysSelection.allVisibleSelected}
+                          indeterminate={keysSelection.someVisibleSelected}
+                          onCheckedChange={() => keysSelection.toggleAllVisible()}
+                          disabled={loadingKeys || keys.length === 0}
+                          aria-label="Selecionar todas as API Keys listadas"
+                        />
+                      </TableHead>
                       <TableHead>Nome</TableHead>
                       <TableHead>Prefixo</TableHead>
                       <TableHead>Escopos</TableHead>
@@ -514,19 +684,31 @@ export function SettingsPage() {
                   <TableBody>
                     {loadingKeys ? (
                       <TableRow>
-                        <TableCell colSpan={5}>
+                        <TableCell colSpan={6}>
                           <LoadingState compact />
                         </TableCell>
                       </TableRow>
                     ) : keys.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={5} className="text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={6} className="text-center text-sm text-muted-foreground">
                           Nenhuma API Key cadastrada ainda.
                         </TableCell>
                       </TableRow>
                     ) : (
                       keys.map((key) => (
-                        <TableRow key={key.id}>
+                        <TableRow
+                          key={key.id}
+                          data-state={keysSelection.isSelected(key.id) ? 'selected' : undefined}
+                        >
+                          <TableCell className="w-10">
+                            <Checkbox
+                              checked={keysSelection.isSelected(key.id)}
+                              onCheckedChange={(checked) =>
+                                keysSelection.toggleOne(key.id, Boolean(checked))
+                              }
+                              aria-label={`Selecionar API Key ${key.name}`}
+                            />
+                          </TableCell>
                           <TableCell className="font-medium">{key.name}</TableCell>
                           <TableCell className="font-mono text-xs text-muted-foreground">
                             {key.keyPrefix}...
@@ -583,9 +765,23 @@ export function SettingsPage() {
               ) : (
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                   {keys.map((key) => (
-                    <Card key={key.id} className="flex flex-col justify-between">
+                    <Card
+                      key={key.id}
+                      className={`flex flex-col justify-between ${
+                        keysSelection.isSelected(key.id) ? 'ring-2 ring-primary/40' : ''
+                      }`}
+                    >
                       <CardHeader className="pb-2">
-                        <CardTitle className="text-sm">{key.name}</CardTitle>
+                        <div className="flex items-center gap-2">
+                          <Checkbox
+                            checked={keysSelection.isSelected(key.id)}
+                            onCheckedChange={(checked) =>
+                              keysSelection.toggleOne(key.id, Boolean(checked))
+                            }
+                            aria-label={`Selecionar API Key ${key.name}`}
+                          />
+                          <CardTitle className="text-sm">{key.name}</CardTitle>
+                        </div>
                         <CardDescription className="font-mono text-xs">
                           {key.keyPrefix}...
                         </CardDescription>
@@ -733,6 +929,280 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
+        <TabsContent value="branding" className="space-y-4">
+          {brandingMsg && (
+            <Alert variant={brandingMsg.type === 'error' ? 'destructive' : 'default'}>
+              <AlertDescription>{brandingMsg.text}</AlertDescription>
+            </Alert>
+          )}
+
+          {loadingBranding ? (
+            <LoadingState compact />
+          ) : (
+            <>
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <CardTitle className="text-base">Logo da Tela de Login</CardTitle>
+                      <CardDescription>
+                        Logo principal exibido na página inicial de autenticação. Recomenda-se uma imagem retangular horizontal contendo ícone e nome da empresa (PNG, SVG, WEBP ou JPG até 2 MB).
+                      </CardDescription>
+                    </div>
+                    <Badge variant={branding.loginLogoDataUrl ? 'secondary' : 'outline'}>
+                      {branding.loginLogoDataUrl ? 'Personalizado' : 'Padrão do sistema'}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-between gap-4 rounded-lg border bg-muted/20 p-3.5">
+                    <div className="space-y-0.5">
+                      <Label
+                        htmlFor="show-login-logo"
+                        className="cursor-pointer text-sm font-medium"
+                      >
+                        Exibir logo na tela de login
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Quando desativado, o card de login é exibido sem nenhuma imagem de marca no cabeçalho.
+                      </p>
+                    </div>
+                    <Switch
+                      id="show-login-logo"
+                      checked={branding.showLoginLogo}
+                      disabled={!isAdmin || savingBrandingSlot !== null}
+                      onCheckedChange={handleToggleShowLoginLogo}
+                      aria-label="Exibir logo na tela de login"
+                    />
+                  </div>
+
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/30 p-6">
+                    <div
+                      className={`transition-opacity ${
+                        branding.showLoginLogo ? 'opacity-100' : 'opacity-40'
+                      }`}
+                    >
+                      <img
+                        src={
+                          branding.loginLogoDataUrl ||
+                          (document.documentElement.classList.contains('dark')
+                            ? defaultLoginLogoDark
+                            : defaultLoginLogoLight)
+                        }
+                        alt="Pré-visualização do logo da tela de login"
+                        className="mx-auto block max-h-16 w-auto max-w-xs object-contain"
+                      />
+                    </div>
+                    {!branding.showLoginLogo && (
+                      <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                        Oculto atualmente na tela de login
+                      </Badge>
+                    )}
+                  </div>
+
+                  <input
+                    ref={loginLogoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                    className="hidden"
+                    onChange={(e) => handleUploadBrandingImage(e, 'loginLogo')}
+                  />
+
+                  {isAdmin ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingBrandingSlot !== null}
+                        onClick={() => loginLogoInputRef.current?.click()}
+                      >
+                        {savingBrandingSlot === 'loginLogo' ? (
+                          <Loader2 className="mr-2 size-4 animate-spin" />
+                        ) : (
+                          <Upload className="mr-2 size-4" />
+                        )}
+                        Enviar nova imagem
+                      </Button>
+
+                      {branding.loginLogoDataUrl && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={savingBrandingSlot !== null}
+                          onClick={() => handleResetBrandingImage('loginLogo')}
+                        >
+                          <RotateCcw className="mr-2 size-4" />
+                          Remover e restaurar padrão
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Apenas administradores podem personalizar a identidade visual.
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Logo da Barra de Menu</CardTitle>
+                  <CardDescription>
+                    Ícone quadrado exibido permanentemente no topo da barra lateral, ao lado de &quot;Trigger Ops&quot; e &quot;Orquestração &amp; Agentes&quot;. Você pode configurar imagens independentes para o menu expandido e para o menu comprimido.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {/* Versão Expandida */}
+                    <div className="flex flex-col justify-between space-y-4 rounded-lg border p-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-medium">Versão Expandida</h3>
+                            <p className="text-xs text-muted-foreground">
+                              Exibida quando o menu lateral está aberto.
+                            </p>
+                          </div>
+                          <Badge
+                            variant={branding.menuExpandedLogoDataUrl ? 'secondary' : 'outline'}
+                          >
+                            {branding.menuExpandedLogoDataUrl ? 'Personalizado' : 'Padrão'}
+                          </Badge>
+                        </div>
+
+                        <div className="flex items-center justify-center rounded-md border border-dashed bg-muted/30 p-4">
+                          <div className="flex items-center gap-2 rounded-md border bg-sidebar px-3 py-2 shadow-xs">
+                            <img
+                              src={branding.menuExpandedLogoDataUrl || defaultSquareLogo}
+                              alt="Pré-visualização do logo do menu expandido"
+                              className="size-8 shrink-0 rounded-md object-contain"
+                            />
+                            <div className="grid text-left text-sm leading-tight">
+                              <span className="font-semibold">Trigger Ops</span>
+                              <span className="text-xs text-muted-foreground">
+                                Orquestração &amp; Agentes
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <input
+                        ref={menuExpandedInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => handleUploadBrandingImage(e, 'menuExpanded')}
+                      />
+
+                      {isAdmin && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingBrandingSlot !== null}
+                            onClick={() => menuExpandedInputRef.current?.click()}
+                          >
+                            {savingBrandingSlot === 'menuExpanded' ? (
+                              <Loader2 className="mr-2 size-4 animate-spin" />
+                            ) : (
+                              <Upload className="mr-2 size-4" />
+                            )}
+                            Enviar imagem
+                          </Button>
+                          {branding.menuExpandedLogoDataUrl && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingBrandingSlot !== null}
+                              onClick={() => handleResetBrandingImage('menuExpanded')}
+                            >
+                              <RotateCcw className="mr-2 size-4" />
+                              Restaurar padrão
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Versão Comprimida */}
+                    <div className="flex flex-col justify-between space-y-4 rounded-lg border p-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-medium">Versão Comprimida</h3>
+                            <p className="text-xs text-muted-foreground">
+                              Exibida quando o menu lateral está recolhido em modo ícone.
+                            </p>
+                          </div>
+                          <Badge
+                            variant={branding.menuCollapsedLogoDataUrl ? 'secondary' : 'outline'}
+                          >
+                            {branding.menuCollapsedLogoDataUrl ? 'Personalizado' : 'Padrão'}
+                          </Badge>
+                        </div>
+
+                        <div className="flex items-center justify-center rounded-md border border-dashed bg-muted/30 p-4">
+                          <div className="flex size-12 items-center justify-center rounded-md border bg-sidebar shadow-xs">
+                            <img
+                              src={branding.menuCollapsedLogoDataUrl || defaultSquareLogo}
+                              alt="Pré-visualização do logo do menu comprimido"
+                              className="size-8 shrink-0 rounded-md object-contain"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <input
+                        ref={menuCollapsedInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => handleUploadBrandingImage(e, 'menuCollapsed')}
+                      />
+
+                      {isAdmin && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingBrandingSlot !== null}
+                            onClick={() => menuCollapsedInputRef.current?.click()}
+                          >
+                            {savingBrandingSlot === 'menuCollapsed' ? (
+                              <Loader2 className="mr-2 size-4 animate-spin" />
+                            ) : (
+                              <Upload className="mr-2 size-4" />
+                            )}
+                            Enviar imagem
+                          </Button>
+                          {branding.menuCollapsedLogoDataUrl && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingBrandingSlot !== null}
+                              onClick={() => handleResetBrandingImage('menuCollapsed')}
+                            >
+                              <RotateCcw className="mr-2 size-4" />
+                              Restaurar padrão
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </TabsContent>
+
         {isAdmin && (
           <TabsContent value="users" className="space-y-4">
             {userError && (
@@ -751,7 +1221,11 @@ export function SettingsPage() {
                   </CardDescription>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <SelectionCountBadge
+                    selectedCount={usersSelection.selectedCount}
+                    onClearSelection={usersSelection.clearSelection}
+                  />
                   <ViewModeToggle value={usersViewMode} onChange={setUsersViewMode} />
                   <Dialog open={userDialogOpen} onOpenChange={setUserDialogOpen}>
                   <DialogTrigger
@@ -847,6 +1321,15 @@ export function SettingsPage() {
                   <Table>
                     <TableHeader>
                       <TableRow>
+                        <TableHead className="w-10">
+                          <Checkbox
+                            checked={usersSelection.allVisibleSelected}
+                            indeterminate={usersSelection.someVisibleSelected}
+                            onCheckedChange={() => usersSelection.toggleAllVisible()}
+                            disabled={loadingUsers || users.length === 0}
+                            aria-label="Selecionar todos os usuários listados"
+                          />
+                        </TableHead>
                         <TableHead>Nome</TableHead>
                         <TableHead>E-mail</TableHead>
                         <TableHead>Perfil</TableHead>
@@ -857,7 +1340,7 @@ export function SettingsPage() {
                     <TableBody>
                       {loadingUsers ? (
                         <TableRow>
-                          <TableCell colSpan={5}>
+                          <TableCell colSpan={6}>
                             <LoadingState compact />
                           </TableCell>
                         </TableRow>
@@ -865,7 +1348,19 @@ export function SettingsPage() {
                         users.map((u) => {
                           const isSelf = u.id === currentUserId
                           return (
-                            <TableRow key={u.id}>
+                            <TableRow
+                              key={u.id}
+                              data-state={usersSelection.isSelected(u.id) ? 'selected' : undefined}
+                            >
+                              <TableCell className="w-10">
+                                <Checkbox
+                                  checked={usersSelection.isSelected(u.id)}
+                                  onCheckedChange={(checked) =>
+                                    usersSelection.toggleOne(u.id, Boolean(checked))
+                                  }
+                                  aria-label={`Selecionar usuário ${u.name}`}
+                                />
+                              </TableCell>
                               <TableCell className="font-medium">
                                 {u.name}{' '}
                                 {isSelf && (
@@ -941,10 +1436,24 @@ export function SettingsPage() {
                     {users.map((u) => {
                       const isSelf = u.id === currentUserId
                       return (
-                        <Card key={u.id} className="flex flex-col justify-between">
+                        <Card
+                          key={u.id}
+                          className={`flex flex-col justify-between ${
+                            usersSelection.isSelected(u.id) ? 'ring-2 ring-primary/40' : ''
+                          }`}
+                        >
                           <CardHeader className="pb-2">
                             <div className="flex items-center justify-between gap-2">
-                              <CardTitle className="text-sm">{u.name}</CardTitle>
+                              <div className="flex items-center gap-2">
+                                <Checkbox
+                                  checked={usersSelection.isSelected(u.id)}
+                                  onCheckedChange={(checked) =>
+                                    usersSelection.toggleOne(u.id, Boolean(checked))
+                                  }
+                                  aria-label={`Selecionar usuário ${u.name}`}
+                                />
+                                <CardTitle className="text-sm">{u.name}</CardTitle>
+                              </div>
                               {isSelf && (
                                 <Badge variant="outline" className="text-[10px]">
                                   Você

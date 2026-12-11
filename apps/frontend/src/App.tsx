@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider, useAuth } from '@/contexts/auth-context'
+import { BrandingProvider } from '@/contexts/branding-context'
+import { ListStateProvider } from '@/contexts/list-state-context'
 import { AppLayout } from '@/layouts/app-layout'
 import { ArtifactsPage } from '@/pages/artifacts-page'
 import { AutomationsPage } from '@/pages/automations-page'
@@ -53,39 +55,43 @@ function SetupRoute() {
 export function App() {
   return (
     <TooltipProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/setup" element={<SetupRoute />} />
-            <Route path="/login" element={<LoginRoute />} />
-            <Route path="/p/artifacts/:token" element={<PublicArtifactPage mode="single" />} />
-            <Route
-              path="/p/executions/:token/artifacts"
-              element={<PublicArtifactPage mode="execution" />}
-            />
-            <Route
-              path="/"
-              element={
-                <RequireAuth>
-                  <AppLayout />
-                </RequireAuth>
-              }
-            >
-              <Route index element={<DashboardPage />} />
-              <Route path="automations" element={<AutomationsPage />} />
-              <Route path="executions" element={<ExecutionsPage />} />
-              <Route path="executions/:id" element={<ExecutionDetailPage />} />
-              <Route path="artifacts" element={<ArtifactsPage />} />
-              <Route path="credentials" element={<CredentialsPage />} />
-              <Route path="repositories" element={<RepositoriesPage />} />
-              <Route path="providers" element={<ProvidersPage />} />
-              <Route path="channels" element={<ChannelsPage />} />
-              <Route path="settings" element={<SettingsPage />} />
-            </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </AuthProvider>
+      <BrandingProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <ListStateProvider>
+              <Routes>
+                <Route path="/setup" element={<SetupRoute />} />
+                <Route path="/login" element={<LoginRoute />} />
+                <Route path="/p/artifacts/:token" element={<PublicArtifactPage mode="single" />} />
+                <Route
+                  path="/p/executions/:token/artifacts"
+                  element={<PublicArtifactPage mode="execution" />}
+                />
+                <Route
+                  path="/"
+                  element={
+                    <RequireAuth>
+                      <AppLayout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route index element={<DashboardPage />} />
+                  <Route path="automations" element={<AutomationsPage />} />
+                  <Route path="executions" element={<ExecutionsPage />} />
+                  <Route path="executions/:id" element={<ExecutionDetailPage />} />
+                  <Route path="artifacts" element={<ArtifactsPage />} />
+                  <Route path="credentials" element={<CredentialsPage />} />
+                  <Route path="repositories" element={<RepositoriesPage />} />
+                  <Route path="providers" element={<ProvidersPage />} />
+                  <Route path="channels" element={<ChannelsPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                </Route>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </ListStateProvider>
+          </BrowserRouter>
+        </AuthProvider>
+      </BrandingProvider>
     </TooltipProvider>
   )
 }

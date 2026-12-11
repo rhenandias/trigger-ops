@@ -34,7 +34,37 @@ export interface DataListToolbarProps {
   onFilterValuesChange?: (nextValues: Record<string, string>) => void
   filterTitle?: string
   filterDescription?: string
+  selectedCount?: number
+  onClearSelection?: () => void
   className?: string
+}
+
+export function SelectionCountBadge({
+  selectedCount,
+  onClearSelection,
+}: {
+  selectedCount: number
+  onClearSelection: () => void
+}) {
+  if (selectedCount <= 0) return null
+  return (
+    <Badge
+      variant="outline"
+      className="h-7 gap-1.5 bg-background px-2.5 text-xs font-normal"
+    >
+      <button
+        type="button"
+        onClick={onClearSelection}
+        aria-label="Remover seleções"
+        className="-ml-1 inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="size-3" aria-hidden="true" />
+      </button>
+      <span className="font-medium text-foreground">
+        {selectedCount} {selectedCount === 1 ? 'selecionado' : 'selecionados'}
+      </span>
+    </Badge>
+  )
 }
 
 export function DataListToolbar({
@@ -47,6 +77,8 @@ export function DataListToolbar({
   onFilterValuesChange,
   filterTitle = 'Filtros',
   filterDescription,
+  selectedCount = 0,
+  onClearSelection,
   className,
 }: DataListToolbarProps) {
   const idPrefix = useId()
@@ -124,26 +156,35 @@ export function DataListToolbar({
           className,
         )}
       >
-        {showFilters && (
+        {(showFilters || (selectedCount > 0 && Boolean(onClearSelection))) && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleOpenSheet}
-              className="gap-1.5"
-            >
-              <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span>Filtros</span>
-              {activeBadges.length > 0 && (
-                <Badge
-                  variant="secondary"
-                  className="ml-0.5 h-4 min-w-4 px-1 text-[10px]"
-                >
-                  {activeBadges.length}
-                </Badge>
-              )}
-            </Button>
+            {showFilters && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleOpenSheet}
+                className="gap-1.5"
+              >
+                <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <span>Filtros</span>
+                {activeBadges.length > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-4 min-w-4 px-1 text-[10px]"
+                  >
+                    {activeBadges.length}
+                  </Badge>
+                )}
+              </Button>
+            )}
+
+            {selectedCount > 0 && onClearSelection && (
+              <SelectionCountBadge
+                selectedCount={selectedCount}
+                onClearSelection={onClearSelection}
+              />
+            )}
 
             {activeBadges.map((badge) => (
               <Badge

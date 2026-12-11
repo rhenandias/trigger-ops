@@ -36,6 +36,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -66,6 +67,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/contexts/auth-context'
+import { usePersistedListFilters } from '@/contexts/list-state-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
   type CredentialItem,
@@ -110,8 +113,8 @@ export function CredentialsPage() {
   const [viewMode, setViewMode] = useViewMode('credentials', 'table')
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
+  const { search, setSearch, filterValues, setFilterValues } =
+    usePersistedListFilters('credentials')
 
   // Modal expandido (criação ou edição + teste)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -201,6 +204,17 @@ export function CredentialsPage() {
   }, [items, schemas, search, filterValues])
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
+  const visibleIds = useMemo(() => filteredItems.map((item) => item.id), [filteredItems])
+  const {
+    selectedCount,
+    isSelected,
+    toggleOne,
+    toggleAllVisible,
+    allVisibleSelected,
+    someVisibleSelected,
+    removeSelected,
+    clearSelection,
+  } = useRowSelection(visibleIds, 'credentials')
 
   const openCreate = () => {
     setEditing(null)
@@ -316,6 +330,7 @@ export function CredentialsPage() {
   const handleDelete = async (id: string) => {
     try {
       await api.deleteCredential(id)
+      removeSelected(id)
       if (editing?.id === id) {
         setDialogOpen(false)
         setEditing(null)
@@ -360,6 +375,8 @@ export function CredentialsPage() {
         filters={filterDefinitions}
         filterValues={filterValues}
         onFilterValuesChange={setFilterValues}
+        selectedCount={selectedCount}
+        onClearSelection={clearSelection}
       />
 
       {viewMode === 'table' ? (
@@ -380,6 +397,15 @@ export function CredentialsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      onCheckedChange={() => toggleAllVisible()}
+                      disabled={loading || filteredItems.length === 0}
+                      aria-label="Selecionar todas as credenciais listadas"
+                    />
+                  </TableHead>
                   <TableHead>Nome</TableHead>
                   <TableHead>Slug</TableHead>
                   <TableHead>Tipo</TableHead>
@@ -390,13 +416,13 @@ export function CredentialsPage() {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={5}>
+                    <TableCell colSpan={6}>
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
                 ) : filteredItems.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
                       {isFiltering
                         ? 'Nenhuma credencial encontrada para a busca ou filtros aplicados.'
                         : 'Nenhuma credencial cadastrada ainda.'}
@@ -406,9 +432,17 @@ export function CredentialsPage() {
                   filteredItems.map((item) => (
                     <TableRow
                       key={item.id}
+                      data-state={isSelected(item.id) ? 'selected' : undefined}
                       className="cursor-pointer hover:bg-muted/50"
                       onClick={() => openCredentialModal(item, 'config')}
                     >
+                      <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(item.id)}
+                          onCheckedChange={(checked) => toggleOne(item.id, Boolean(checked))}
+                          aria-label={`Selecionar credencial ${item.name}`}
+                        />
+                      </TableCell>
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                           <KeyRound className="size-4 text-amber-600 dark:text-amber-400" />
@@ -491,12 +525,21 @@ export function CredentialsPage() {
           {filteredItems.map((item) => (
             <Card
               key={item.id}
-              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+              className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
+                isSelected(item.id) ? 'ring-2 ring-primary/40' : ''
+              }`}
               onClick={() => openCredentialModal(item, 'config')}
             >
               <CardHeader className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={isSelected(item.id)}
+                        onCheckedChange={(checked) => toggleOne(item.id, Boolean(checked))}
+                        aria-label={`Selecionar credencial ${item.name}`}
+                      />
+                    </div>
                     <KeyRound className="size-4 text-amber-600 dark:text-amber-400" />
                     <CardTitle className="text-base">{item.name}</CardTitle>
                   </div>
@@ -598,7 +641,7 @@ export function CredentialsPage() {
               onValueChange={(v) => setModalTab(v as 'config' | 'test')}
               className="space-y-4"
             >
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className="w-full md:grid md:grid-cols-2">
                 <TabsTrigger value="config">Configurações</TabsTrigger>
                 <TabsTrigger value="test">Testar Conexão</TabsTrigger>
               </TabsList>
