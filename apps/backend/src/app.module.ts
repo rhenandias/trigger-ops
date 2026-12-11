@@ -19,6 +19,8 @@ import { AddPortainerCredentialType1700000000004 } from './database/migrations/1
 import { AddSmtpChannelType1700000000005 } from './database/migrations/1700000000005-AddSmtpChannelType';
 import { AddCodeRepositories1700000000006 } from './database/migrations/1700000000006-AddCodeRepositories';
 import { AddExecutionArtifacts1700000000007 } from './database/migrations/1700000000007-AddExecutionArtifacts';
+import { AddN8nAndDatadogCredentialTypes1700000000008 } from './database/migrations/1700000000008-AddN8nAndDatadogCredentialTypes';
+import { AddGrafanaCredentialType1700000000009 } from './database/migrations/1700000000009-AddGrafanaCredentialType';
 import { ExecutionsModule } from './executions/executions.module';
 import { HealthModule } from './health/health.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -51,6 +53,8 @@ import { WebhooksModule } from './webhooks/webhooks.module';
           AddSmtpChannelType1700000000005,
           AddCodeRepositories1700000000006,
           AddExecutionArtifacts1700000000007,
+          AddN8nAndDatadogCredentialTypes1700000000008,
+          AddGrafanaCredentialType1700000000009,
         ],
         migrationsRun: true,
         synchronize: false,

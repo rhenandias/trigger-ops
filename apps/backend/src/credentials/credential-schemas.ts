@@ -9,6 +9,30 @@ export interface CredentialFieldSchema {
   placeholder?: string;
   defaultValue?: string;
   options?: { value: string; label: string }[];
+  visibleWhen?: { field: string; equals: string };
+}
+
+export function normalizeN8nBaseUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/i, '');
+}
+
+export function normalizeGrafanaBaseUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '');
+}
+
+export function normalizeDatadogSite(rawSite: string): string {
+  return rawSite
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/^(api|app)\./, '');
 }
 
 export interface CredentialTypeSchema {
@@ -209,6 +233,134 @@ export const CREDENTIAL_TYPE_SCHEMAS: CredentialTypeSchema[] = [
         required: true,
         isSecret: true,
         placeholder: 'ptr_...',
+      },
+      {
+        name: 'allowInsecureTls',
+        label: 'Ignorar erro de certificado SSL (self-signed)',
+        inputType: 'select',
+        required: false,
+        isSecret: false,
+        defaultValue: 'false',
+        options: [
+          { value: 'false', label: 'Não (validar certificado SSL)' },
+          { value: 'true', label: 'Sim (permitir certificado autoassinado)' },
+        ],
+      },
+    ],
+  },
+  {
+    type: CredentialType.N8N,
+    label: 'n8n',
+    description:
+      'URL base e API Key (X-N8N-API-KEY) para consultar workflows, execuções e recursos via n8n REST API.',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'URL do n8n',
+        inputType: 'text',
+        required: true,
+        isSecret: false,
+        placeholder: 'https://n8n.dominio.com.br',
+      },
+      {
+        name: 'apiKey',
+        label: 'n8n API Key (X-N8N-API-KEY)',
+        inputType: 'password',
+        required: true,
+        isSecret: true,
+        placeholder: 'eyJhbGciOi...',
+      },
+      {
+        name: 'allowInsecureTls',
+        label: 'Ignorar erro de certificado SSL (self-signed)',
+        inputType: 'select',
+        required: false,
+        isSecret: false,
+        defaultValue: 'false',
+        options: [
+          { value: 'false', label: 'Não (validar certificado SSL)' },
+          { value: 'true', label: 'Sim (permitir certificado autoassinado)' },
+        ],
+      },
+    ],
+  },
+  {
+    type: CredentialType.DATADOG,
+    label: 'Datadog',
+    description:
+      'Acesso genérico às APIs do Datadog (RUM, Logs, APM, Monitors, Métricas) via Access Token (PAT ddpat_...) ou API Key + Application Key.',
+    fields: [
+      {
+        name: 'site',
+        label: 'Site do Datadog',
+        inputType: 'text',
+        required: true,
+        isSecret: false,
+        defaultValue: 'datadoghq.com',
+        placeholder: 'us5.datadoghq.com ou datadoghq.com',
+      },
+      {
+        name: 'authMode',
+        label: 'Método de autenticação',
+        inputType: 'select',
+        required: true,
+        isSecret: false,
+        defaultValue: 'pat',
+        options: [
+          { value: 'pat', label: 'Access Token (PAT ddpat_... — Recomendado)' },
+          { value: 'legacy_keys', label: 'API Key + Application Key (Legado)' },
+        ],
+      },
+      {
+        name: 'accessToken',
+        label: 'Datadog Access Token (PAT)',
+        inputType: 'password',
+        required: true,
+        isSecret: true,
+        placeholder: 'ddpat_...',
+        visibleWhen: { field: 'authMode', equals: 'pat' },
+      },
+      {
+        name: 'apiKey',
+        label: 'Datadog API Key (DD-API-KEY)',
+        inputType: 'password',
+        required: true,
+        isSecret: true,
+        placeholder: 'Chave da organização (32 caracteres)',
+        visibleWhen: { field: 'authMode', equals: 'legacy_keys' },
+      },
+      {
+        name: 'appKey',
+        label: 'Datadog Application Key (DD-APPLICATION-KEY)',
+        inputType: 'password',
+        required: true,
+        isSecret: true,
+        placeholder: 'Application Key (40 caracteres)',
+        visibleWhen: { field: 'authMode', equals: 'legacy_keys' },
+      },
+    ],
+  },
+  {
+    type: CredentialType.GRAFANA,
+    label: 'Grafana',
+    description:
+      'URL base e Service Account Token (glsa_...) para consultar dashboards, alertas e Data Sources (Prometheus, Loki, SQL, etc.) via Grafana HTTP API.',
+    fields: [
+      {
+        name: 'baseUrl',
+        label: 'URL do Grafana',
+        inputType: 'text',
+        required: true,
+        isSecret: false,
+        placeholder: 'https://grafana.dominio.com.br',
+      },
+      {
+        name: 'serviceAccountToken',
+        label: 'Service Account Token (glsa_...)',
+        inputType: 'password',
+        required: true,
+        isSecret: true,
+        placeholder: 'glsa_...',
       },
       {
         name: 'allowInsecureTls',

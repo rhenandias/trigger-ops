@@ -34,6 +34,9 @@ function getCredentialToken(cred: CredentialItem, mode: ExecutionMode): string {
     if (cred.type === 'SUPABASE_CLI') return '$SUPABASE_PROJECT_REF'
     if (cred.type === 'UPTIME_KUMA') return '$UPTIME_KUMA_URL'
     if (cred.type === 'PORTAINER') return '$PORTAINER_URL'
+    if (cred.type === 'N8N') return '$N8N_URL'
+    if (cred.type === 'DATADOG') return '$DD_API_URL'
+    if (cred.type === 'GRAFANA') return '$GRAFANA_URL'
     return `$TRG_RUN_DIR`
   }
   return `{{cred.${cred.slug}}}`

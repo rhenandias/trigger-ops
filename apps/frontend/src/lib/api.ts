@@ -8,6 +8,9 @@ export type CredentialType =
   | 'GITHUB_CLI'
   | 'UPTIME_KUMA'
   | 'PORTAINER'
+  | 'N8N'
+  | 'DATADOG'
+  | 'GRAFANA'
   | 'CUSTOM_ENV'
 export type ExecutionMode = 'SCRIPT_ONLY' | 'AI_PROMPT' | 'HYBRID_SCRIPT_THEN_AI'
 export type NotificationChannelType = 'MS_TEAMS' | 'GENERIC_WEBHOOK' | 'SMTP'
@@ -175,6 +178,7 @@ export interface CredentialFieldSchema {
   placeholder?: string
   defaultValue?: string
   options?: { value: string; label: string }[]
+  visibleWhen?: { field: string; equals: string }
 }
 
 export interface CredentialTypeSchema {
