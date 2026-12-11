@@ -77,6 +77,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/contexts/auth-context'
+import { usePersistedListFilters } from '@/contexts/list-state-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
   type CodeRepositoryItem,
@@ -190,10 +192,18 @@ export function RepositoriesPage() {
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null)
   const [syncingAll, setSyncingAll] = useState(false)
-  const [repoSearch, setRepoSearch] = useState('')
-  const [repoFilters, setRepoFilters] = useState<Record<string, string>>({})
-  const [providerSearch, setProviderSearch] = useState('')
-  const [providerFilters, setProviderFilters] = useState<Record<string, string>>({})
+  const {
+    search: repoSearch,
+    setSearch: setRepoSearch,
+    filterValues: repoFilters,
+    setFilterValues: setRepoFilters,
+  } = usePersistedListFilters('code_repositories')
+  const {
+    search: providerSearch,
+    setSearch: setProviderSearch,
+    filterValues: providerFilters,
+    setFilterValues: setProviderFilters,
+  } = usePersistedListFilters('git_providers')
 
   // Modais de detalhes (lista -> clica -> detalhes)
   const [detailRepoId, setDetailRepoId] = useState<string | null>(null)
@@ -394,6 +404,18 @@ export function RepositoriesPage() {
     providerSearch.trim() || hasActiveFilters(providerFilters),
   )
 
+  const visibleRepoIds = useMemo(
+    () => filteredLocalRepos.map((r) => r.id),
+    [filteredLocalRepos],
+  )
+  const repoSelection = useRowSelection(visibleRepoIds, 'code_repositories')
+
+  const visibleProviderIds = useMemo(
+    () => filteredProviders.map((p) => p.id),
+    [filteredProviders],
+  )
+  const providerSelection = useRowSelection(visibleProviderIds, 'git_providers')
+
   const filteredRemoteRepos = useMemo(() => {
     const q = remoteSearch.trim().toLowerCase()
     if (!q) return remoteRepos
@@ -531,6 +553,7 @@ export function RepositoriesPage() {
     setFeedback(null)
     try {
       await api.deleteGitProvider(id)
+      providerSelection.removeSelected(id)
       if (detailProviderId === id) setDetailProviderId(null)
       setFeedback({ type: 'ok', text: 'Provedor removido com sucesso.' })
       await loadAll()
@@ -634,6 +657,7 @@ export function RepositoriesPage() {
     setFeedback(null)
     try {
       await api.deleteRepository(id)
+      repoSelection.removeSelected(id)
       if (detailRepoId === id) setDetailRepoId(null)
       setFeedback({ type: 'ok', text: 'Remoção do repositório iniciada.' })
       await loadAll(true)
@@ -758,6 +782,8 @@ export function RepositoriesPage() {
             filters={repoFilterDefinitions}
             filterValues={repoFilters}
             onFilterValuesChange={setRepoFilters}
+            selectedCount={repoSelection.selectedCount}
+            onClearSelection={repoSelection.clearSelection}
           />
 
           {reposViewMode === 'table' ? (
@@ -772,6 +798,15 @@ export function RepositoriesPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={repoSelection.allVisibleSelected}
+                          indeterminate={repoSelection.someVisibleSelected}
+                          onCheckedChange={() => repoSelection.toggleAllVisible()}
+                          disabled={loading || filteredLocalRepos.length === 0}
+                          aria-label="Selecionar todos os repositórios listados"
+                        />
+                      </TableHead>
                       <TableHead>Repositório</TableHead>
                       <TableHead>Branch</TableHead>
                       <TableHead>Status</TableHead>
@@ -783,13 +818,13 @@ export function RepositoriesPage() {
                   <TableBody>
                     {loading ? (
                       <TableRow>
-                        <TableCell colSpan={6}>
+                        <TableCell colSpan={7}>
                           <LoadingState compact />
                         </TableCell>
                       </TableRow>
                     ) : filteredLocalRepos.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
                           {providers.length === 0
                             ? 'Conecte um provedor Git na aba "Provedores Git" para começar a baixar repositórios.'
                             : repos.length === 0
@@ -803,9 +838,19 @@ export function RepositoriesPage() {
                         return (
                           <TableRow
                             key={repo.id}
+                            data-state={repoSelection.isSelected(repo.id) ? 'selected' : undefined}
                             className="cursor-pointer hover:bg-muted/50"
                             onClick={() => setDetailRepoId(repo.id)}
                           >
+                            <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                              <Checkbox
+                                checked={repoSelection.isSelected(repo.id)}
+                                onCheckedChange={(checked) =>
+                                  repoSelection.toggleOne(repo.id, Boolean(checked))
+                                }
+                                aria-label={`Selecionar repositório ${repo.fullName}`}
+                              />
+                            </TableCell>
                             <TableCell className="font-medium">
                               <div className="flex items-center gap-2">
                                 <FolderGit2 className="size-4 shrink-0 text-orange-600 dark:text-orange-400" />
@@ -909,12 +954,23 @@ export function RepositoriesPage() {
                 return (
                   <Card
                     key={repo.id}
-                    className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+                    className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
+                      repoSelection.isSelected(repo.id) ? 'ring-2 ring-primary/40' : ''
+                    }`}
                     onClick={() => setDetailRepoId(repo.id)}
                   >
                     <CardHeader className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              checked={repoSelection.isSelected(repo.id)}
+                              onCheckedChange={(checked) =>
+                                repoSelection.toggleOne(repo.id, Boolean(checked))
+                              }
+                              aria-label={`Selecionar repositório ${repo.fullName}`}
+                            />
+                          </div>
                           <FolderGit2 className="size-4 shrink-0 text-orange-600 dark:text-orange-400" />
                           <CardTitle className="truncate text-base">{repo.fullName}</CardTitle>
                         </div>
@@ -1014,6 +1070,8 @@ export function RepositoriesPage() {
             filters={providerFilterDefinitions}
             filterValues={providerFilters}
             onFilterValuesChange={setProviderFilters}
+            selectedCount={providerSelection.selectedCount}
+            onClearSelection={providerSelection.clearSelection}
           />
 
           {providersViewMode === 'table' ? (
@@ -1028,6 +1086,15 @@ export function RepositoriesPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={providerSelection.allVisibleSelected}
+                          indeterminate={providerSelection.someVisibleSelected}
+                          onCheckedChange={() => providerSelection.toggleAllVisible()}
+                          disabled={loading || filteredProviders.length === 0}
+                          aria-label="Selecionar todos os provedores Git listados"
+                        />
+                      </TableHead>
                       <TableHead>Nome</TableHead>
                       <TableHead>Tipo</TableHead>
                       <TableHead>Organização / Conta</TableHead>
@@ -1039,13 +1106,13 @@ export function RepositoriesPage() {
                   <TableBody>
                     {loading ? (
                       <TableRow>
-                        <TableCell colSpan={6}>
+                        <TableCell colSpan={7}>
                           <LoadingState compact />
                         </TableCell>
                       </TableRow>
                     ) : filteredProviders.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
                           {isFilteringProviders && providers.length > 0
                             ? 'Nenhum provedor Git encontrado para a busca ou filtros aplicados.'
                             : 'Nenhum provedor Git conectado ainda. Clique em "Conectar Provedor".'}
@@ -1055,9 +1122,19 @@ export function RepositoriesPage() {
                       filteredProviders.map((prov) => (
                         <TableRow
                           key={prov.id}
+                          data-state={providerSelection.isSelected(prov.id) ? 'selected' : undefined}
                           className="cursor-pointer hover:bg-muted/50"
                           onClick={() => setDetailProviderId(prov.id)}
                         >
+                          <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              checked={providerSelection.isSelected(prov.id)}
+                              onCheckedChange={(checked) =>
+                                providerSelection.toggleOne(prov.id, Boolean(checked))
+                              }
+                              aria-label={`Selecionar provedor ${prov.name}`}
+                            />
+                          </TableCell>
                           <TableCell className="font-medium">
                             <div className="flex items-center gap-2">
                               <PlugZap className="size-4 shrink-0 text-sky-600 dark:text-sky-400" />
@@ -1153,12 +1230,23 @@ export function RepositoriesPage() {
               {filteredProviders.map((prov) => (
                 <Card
                   key={prov.id}
-                  className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+                  className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
+                    providerSelection.isSelected(prov.id) ? 'ring-2 ring-primary/40' : ''
+                  }`}
                   onClick={() => setDetailProviderId(prov.id)}
                 >
                   <CardHeader className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Checkbox
+                            checked={providerSelection.isSelected(prov.id)}
+                            onCheckedChange={(checked) =>
+                              providerSelection.toggleOne(prov.id, Boolean(checked))
+                            }
+                            aria-label={`Selecionar provedor ${prov.name}`}
+                          />
+                        </div>
                         <PlugZap className="size-4 shrink-0 text-sky-600 dark:text-sky-400" />
                         <CardTitle className="truncate text-base">{prov.name}</CardTitle>
                       </div>

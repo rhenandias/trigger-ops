@@ -7,18 +7,29 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/public.decorator';
+import { Roles } from '../auth/roles.decorator';
+import { UserRole } from '../database/entities';
 import { ArtifactsService } from './artifacts.service';
-import { UpdateArtifactVisibilityDto } from './dto/artifact.dto';
+import { CreateManualArtifactDto, UpdateArtifactVisibilityDto } from './dto/artifact.dto';
 
 @ApiTags('Artefatos')
 @ApiBearerAuth()
+@ApiSecurity('api-key')
 @Controller('artifacts')
 export class ArtifactsController {
   constructor(private readonly artifactsService: ArtifactsService) {}
+
+  @Post()
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Gera manualmente um artefato Markdown vinculado a uma execução' })
+  createManual(@Body() dto: CreateManualArtifactDto) {
+    return this.artifactsService.createManual(dto);
+  }
 
   @Get()
   @ApiOperation({ summary: 'Lista artefatos gerados pelas execuções' })
@@ -50,6 +61,7 @@ export class ArtifactsController {
   }
 
   @Patch(':id/visibility')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   @ApiOperation({ summary: 'Alterna visibilidade pública/privada de um artefato' })
   updateVisibility(
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -59,6 +71,7 @@ export class ArtifactsController {
   }
 
   @Delete(':id')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   @ApiOperation({ summary: 'Remove um artefato (soft-delete)' })
   remove(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.artifactsService.remove(id);

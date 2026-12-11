@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsEnum, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
+import { Public } from '../auth/public.decorator';
 import { Roles } from '../auth/roles.decorator';
 import {
   RepositoryAccessMode,
@@ -9,6 +10,24 @@ import {
   UserRole,
 } from '../database/entities';
 import { SettingsService } from './settings.service';
+
+class UpdateBrandingDto {
+  @IsOptional()
+  @IsBoolean()
+  showLoginLogo?: boolean;
+
+  @IsOptional()
+  @IsString()
+  loginLogoDataUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  menuExpandedLogoDataUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  menuCollapsedLogoDataUrl?: string | null;
+}
 
 class PreviewRepoBindingDto {
   @IsUUID('4')
@@ -98,5 +117,19 @@ export class SettingsController {
   @ApiOperation({ summary: 'Pré-visualiza o prompt final resultante com base no modelo global e credenciais' })
   previewPrompt(@Body() dto: PreviewPromptDto) {
     return this.settingsService.previewPrompt(dto);
+  }
+
+  @Public()
+  @Get('branding')
+  @ApiOperation({ summary: 'Retorna as configurações públicas de identidade visual (White Label)' })
+  getBranding() {
+    return this.settingsService.getBrandingConfig();
+  }
+
+  @Put('branding')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Atualiza as configurações de identidade visual (White Label)' })
+  updateBranding(@Body() dto: UpdateBrandingDto) {
+    return this.settingsService.updateBrandingConfig(dto);
   }
 }

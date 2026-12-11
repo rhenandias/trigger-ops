@@ -1,7 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Activity,
   Bot,
   FileCode2,
   FileText,
@@ -21,8 +20,10 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import {
   Breadcrumb,
   BreadcrumbItem,
+  BreadcrumbLink,
   BreadcrumbList,
   BreadcrumbPage,
+  BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import {
@@ -59,8 +60,11 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import { useAuth } from '@/contexts/auth-context'
+import { defaultSquareLogo, useBranding } from '@/contexts/branding-context'
+import { resolveBackNavigation } from '@/contexts/list-state-context'
 import { api } from '@/lib/api'
 
 const NAV_ITEMS = [
@@ -74,6 +78,31 @@ const NAV_ITEMS = [
   { title: 'Canais', to: '/channels', icon: MessageSquare, iconColor: 'text-cyan-600 dark:text-cyan-400' },
   { title: 'Configurações', to: '/settings', icon: Settings, iconColor: 'text-slate-600 dark:text-slate-400' },
 ]
+
+function SidebarBrandButton() {
+  const { state, isMobile } = useSidebar()
+  const { branding } = useBranding()
+  const isCollapsed = !isMobile && state === 'collapsed'
+  const logoSrc = isCollapsed
+    ? branding.menuCollapsedLogoDataUrl || defaultSquareLogo
+    : branding.menuExpandedLogoDataUrl || defaultSquareLogo
+
+  return (
+    <SidebarMenuButton size="lg" render={<Link to="/" />}>
+      <div className="flex aspect-square size-8 shrink-0 items-center justify-center overflow-hidden rounded-md">
+        <img
+          src={logoSrc}
+          alt="Logo Trigger Ops"
+          className="size-8 object-contain"
+        />
+      </div>
+      <div className="grid flex-1 text-left text-sm leading-tight">
+        <span className="truncate font-semibold">Trigger Ops</span>
+        <span className="truncate text-xs text-muted-foreground">Orquestração & Agentes</span>
+      </div>
+    </SidebarMenuButton>
+  )
+}
 
 export function AppLayout() {
   const { user, logout } = useAuth()
@@ -119,6 +148,12 @@ export function AppLayout() {
       item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
     ) ?? NAV_ITEMS[0]
 
+  const isExecutionDetail = /^\/executions\/[^/]+$/.test(location.pathname)
+  const executionBackNav = useMemo(
+    () => resolveBackNavigation(location.state, '/executions', 'Execuções'),
+    [location.state],
+  )
+
   const initials = (user?.name || user?.email || 'AD')
     .split(/\s+/)
     .map((part) => part[0])
@@ -132,15 +167,7 @@ export function AppLayout() {
         <SidebarHeader>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton size="lg" render={<Link to="/" />}>
-                <div className="flex aspect-square size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                  <Activity className="size-4" />
-                </div>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">Trigger Ops</span>
-                  <span className="truncate text-xs text-muted-foreground">Orquestração & Agentes</span>
-                </div>
-              </SidebarMenuButton>
+              <SidebarBrandButton />
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarHeader>
@@ -235,14 +262,35 @@ export function AppLayout() {
 
       <SidebarInset>
         <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-2 h-4" />
             <Breadcrumb>
               <BreadcrumbList>
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{currentNav.title}</BreadcrumbPage>
-                </BreadcrumbItem>
+                {isExecutionDetail ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={
+                          <Link
+                            to={executionBackNav.returnPath}
+                            state={executionBackNav.returnState}
+                          />
+                        }
+                      >
+                        {executionBackNav.returnLabel}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>Detalhes da Execução</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : (
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>{currentNav.title}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                )}
               </BreadcrumbList>
             </Breadcrumb>
           </div>
@@ -260,7 +308,7 @@ export function AppLayout() {
           </Button>
         </header>
 
-        <main className="flex-1 p-6">
+        <main className="min-w-0 flex-1 p-4 sm:p-6">
           <Outlet />
         </main>
       </SidebarInset>

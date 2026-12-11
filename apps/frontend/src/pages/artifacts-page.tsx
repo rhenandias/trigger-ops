@@ -41,6 +41,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -58,6 +59,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useAuth } from '@/contexts/auth-context'
+import { usePersistedListFilters } from '@/contexts/list-state-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
   type ArtifactDetail,
@@ -89,11 +92,28 @@ export function ArtifactsPage() {
   const [items, setItems] = useState<ArtifactSummary[]>([])
   const [automations, setAutomations] = useState<AutomationItem[]>([])
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
+  const {
+    search,
+    setSearch,
+    filterValues,
+    setFilterValues,
+    buildDetailNavState,
+  } = usePersistedListFilters('artifacts')
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [copiedContent, setCopiedContent] = useState(false)
+
+  const visibleIds = useMemo(() => items.map((item) => item.id), [items])
+  const {
+    selectedCount,
+    isSelected,
+    toggleOne,
+    toggleAllVisible,
+    allVisibleSelected,
+    someVisibleSelected,
+    removeSelected,
+    clearSelection,
+  } = useRowSelection(visibleIds, 'artifacts')
 
   const [viewerOpen, setViewerOpen] = useState(false)
   const [viewerLoading, setViewerLoading] = useState(false)
@@ -198,6 +218,7 @@ export function ArtifactsPage() {
 
   const handleDelete = async (id: string) => {
     await api.deleteArtifact(id)
+    removeSelected(id)
     setItems((prev) => prev.filter((a) => a.id !== id))
     if (selectedArtifact?.id === id) {
       setViewerOpen(false)
@@ -232,6 +253,8 @@ export function ArtifactsPage() {
         filters={filterDefinitions}
         filterValues={filterValues}
         onFilterValuesChange={setFilterValues}
+        selectedCount={selectedCount}
+        onClearSelection={clearSelection}
       />
 
       {viewMode === 'table' ? (
@@ -246,6 +269,15 @@ export function ArtifactsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      onCheckedChange={() => toggleAllVisible()}
+                      disabled={loading || items.length === 0}
+                      aria-label="Selecionar todos os artefatos listados"
+                    />
+                  </TableHead>
                   <TableHead>Artefato</TableHead>
                   <TableHead>Automação / Execução</TableHead>
                   <TableHead>Tamanho</TableHead>
@@ -257,14 +289,14 @@ export function ArtifactsPage() {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={7}>
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
                 ) : items.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className="py-8 text-center text-sm text-muted-foreground"
                     >
                       {isFiltering
@@ -276,9 +308,17 @@ export function ArtifactsPage() {
                   items.map((item) => (
                     <TableRow
                       key={item.id}
+                      data-state={isSelected(item.id) ? 'selected' : undefined}
                       className="cursor-pointer hover:bg-muted/40"
                       onClick={() => handleOpenViewer(item.id)}
                     >
+                      <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(item.id)}
+                          onCheckedChange={(checked) => toggleOne(item.id, Boolean(checked))}
+                          aria-label={`Selecionar artefato ${item.title}`}
+                        />
+                      </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2 font-medium text-foreground">
                           <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
@@ -293,6 +333,7 @@ export function ArtifactsPage() {
                         <div className="text-sm font-medium">{item.automationName}</div>
                         <Link
                           to={`/executions/${item.executionId}?tab=artifacts`}
+                          state={buildDetailNavState('/artifacts', 'Artefatos')}
                           className="font-mono text-xs text-muted-foreground underline-offset-4 hover:text-primary hover:underline"
                         >
                           Execução {item.executionId.slice(0, 8)}
@@ -432,12 +473,21 @@ export function ArtifactsPage() {
           {items.map((item) => (
             <Card
               key={item.id}
-              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+              className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
+                isSelected(item.id) ? 'ring-2 ring-primary/40' : ''
+              }`}
               onClick={() => handleOpenViewer(item.id)}
             >
               <CardHeader className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={isSelected(item.id)}
+                        onCheckedChange={(checked) => toggleOne(item.id, Boolean(checked))}
+                        aria-label={`Selecionar artefato ${item.title}`}
+                      />
+                    </div>
                     <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
                     <CardTitle className="truncate text-base">{item.title}</CardTitle>
                   </div>
@@ -475,6 +525,7 @@ export function ArtifactsPage() {
                   <span>{new Date(item.createdAt).toLocaleString('pt-BR')}</span>
                   <Link
                     to={`/executions/${item.executionId}?tab=artifacts`}
+                    state={buildDetailNavState('/artifacts', 'Artefatos')}
                     onClick={(e) => e.stopPropagation()}
                     className="font-mono underline-offset-4 hover:text-primary hover:underline"
                   >
@@ -593,6 +644,7 @@ export function ArtifactsPage() {
                 <span>•</span>
                 <Link
                   to={`/executions/${selectedArtifact.executionId}?tab=artifacts`}
+                  state={buildDetailNavState('/artifacts', 'Artefatos')}
                   onClick={() => setViewerOpen(false)}
                   className="font-mono underline-offset-4 hover:text-primary hover:underline"
                 >

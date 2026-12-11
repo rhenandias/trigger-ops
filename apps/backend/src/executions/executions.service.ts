@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import Redis from 'ioredis';
 import { Observable } from 'rxjs';
 import { Repository } from 'typeorm';
-import { Execution, ExecutionStatus, TriggerType } from '../database/entities';
+import { Execution, ExecutionArtifact, ExecutionStatus, TriggerType } from '../database/entities';
 
 export const EXEC_LOG_CHANNEL = (id: string) => `trg:exec:log:${id}`;
 export const EXEC_CANCEL_CHANNEL = (id: string) => `trg:exec:cancel:${id}`;
@@ -16,6 +16,8 @@ export class ExecutionsService {
   constructor(
     @InjectRepository(Execution)
     private readonly executionsRepo: Repository<Execution>,
+    @InjectRepository(ExecutionArtifact)
+    private readonly artifactsRepo: Repository<ExecutionArtifact>,
     private readonly configService: ConfigService,
   ) {
     this.redisPub = this.createRedisClient();
@@ -33,6 +35,7 @@ export class ExecutionsService {
     automationId?: string;
     status?: ExecutionStatus;
     triggerType?: TriggerType;
+    hasArtifacts?: boolean;
     search?: string;
     limit?: number;
   }) {
@@ -51,6 +54,15 @@ export class ExecutionsService {
     if (filters?.triggerType) {
       qb.andWhere('exec.triggerType = :triggerType', { triggerType: filters.triggerType });
     }
+    if (filters?.hasArtifacts === true) {
+      qb.andWhere(
+        'EXISTS (SELECT 1 FROM execution_artifacts ea WHERE ea.execution_id = exec.id AND ea.deleted_at IS NULL)',
+      );
+    } else if (filters?.hasArtifacts === false) {
+      qb.andWhere(
+        'NOT EXISTS (SELECT 1 FROM execution_artifacts ea WHERE ea.execution_id = exec.id AND ea.deleted_at IS NULL)',
+      );
+    }
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim().toLowerCase()}%`;
       qb.andWhere(
@@ -60,6 +72,23 @@ export class ExecutionsService {
     }
 
     const rows = await qb.getMany();
+    const countMap = new Map<string, number>();
+
+    if (rows.length > 0) {
+      const ids = rows.map((r) => r.id);
+      const counts = await this.artifactsRepo
+        .createQueryBuilder('ea')
+        .select('ea.executionId', 'executionId')
+        .addSelect('COUNT(ea.id)', 'count')
+        .where('ea.executionId IN (:...ids)', { ids })
+        .groupBy('ea.executionId')
+        .getRawMany<{ executionId: string; count: string }>();
+
+      for (const row of counts) {
+        countMap.set(row.executionId, parseInt(row.count, 10) || 0);
+      }
+    }
+
     return rows.map((e) => ({
       id: e.id,
       automationId: e.automationId,
@@ -72,6 +101,7 @@ export class ExecutionsService {
       aiModelUsed: e.aiModelUsed,
       exitCode: e.exitCode,
       durationMs: e.durationMs,
+      artifactsCount: countMap.get(e.id) ?? 0,
       startedAt: e.startedAt,
       finishedAt: e.finishedAt,
       createdAt: e.createdAt,

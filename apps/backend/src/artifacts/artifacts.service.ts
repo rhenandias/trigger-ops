@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
@@ -6,6 +6,7 @@ import { lstat, readdir, readFile } from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
 import { Automation, Execution, ExecutionArtifact } from '../database/entities';
+import { CreateManualArtifactDto } from './dto/artifact.dto';
 
 const MAX_ARTIFACT_FILES = 20;
 const MAX_ARTIFACT_BYTES = 1024 * 1024; // 1 MB por arquivo
@@ -178,6 +179,101 @@ export class ArtifactsService {
     return items.map((item) => this.serializeDetail(item));
   }
 
+  async createManual(dto: CreateManualArtifactDto) {
+    const execution = await this.executionsRepo.findOne({
+      where: { id: dto.executionId },
+      relations: ['automation', 'artifacts'],
+    });
+    if (!execution) {
+      throw new NotFoundException('Execução não encontrada.');
+    }
+
+    const rawContent = (dto.content?.trim() || execution.aiResponse?.trim() || '').replace(
+      /\r\n/g,
+      '\n',
+    );
+    if (!rawContent) {
+      throw new BadRequestException(
+        'Esta execução não possui conteúdo de resposta disponível para gerar um artefato.',
+      );
+    }
+
+    const byteLength = Buffer.byteLength(rawContent, 'utf8');
+    if (byteLength > MAX_ARTIFACT_BYTES) {
+      throw new BadRequestException('O conteúdo do artefato excede o limite máximo de 1 MB.');
+    }
+
+    const fallbackTitle = `Relatório — ${execution.automation?.name || 'Execução'}`;
+    const slugBase = (text: string) =>
+      text
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 120) || 'artefato';
+
+    let baseFilename = dto.filename?.trim()
+      ? dto.filename
+          .trim()
+          .replace(/[\\/]+/g, '-')
+          .replace(/\.md$/i, '')
+      : '';
+
+    const parsed = parseMarkdownMetadata(
+      rawContent,
+      `${baseFilename || slugBase(dto.title?.trim() || fallbackTitle)}.md`,
+    );
+
+    const finalTitle = (dto.title?.trim() || parsed.title || fallbackTitle).slice(0, 240);
+    if (!baseFilename) {
+      baseFilename = slugBase(finalTitle);
+    } else {
+      baseFilename = slugBase(baseFilename);
+    }
+
+    const existingNames = new Set(
+      (execution.artifacts ?? []).map((a) => a.filename.toLowerCase()),
+    );
+    let candidateName = `${baseFilename}.md`;
+    let suffix = 2;
+    while (existingNames.has(candidateName.toLowerCase())) {
+      candidateName = `${baseFilename}-${suffix}.md`;
+      suffix += 1;
+    }
+
+    const finalContent = parsed.body.trim() || rawContent;
+    const finalSummary = dto.summary?.trim()
+      ? dto.summary.trim().slice(0, 500)
+      : parsed.summary;
+
+    const entity = this.artifactsRepo.create({
+      executionId: execution.id,
+      automationId: execution.automationId,
+      filename: candidateName.slice(0, 180),
+      title: finalTitle,
+      summary: finalSummary,
+      content: finalContent,
+      mimeType: 'text/markdown',
+      sizeBytes: Buffer.byteLength(finalContent, 'utf8'),
+      isPublic: Boolean(dto.isPublic),
+      publicToken: generatePublicToken(),
+    });
+
+    const saved = await this.artifactsRepo.save(entity);
+
+    if (!execution.publicArtifactsToken) {
+      execution.publicArtifactsToken = generatePublicToken();
+      await this.executionsRepo.update(execution.id, {
+        publicArtifactsToken: execution.publicArtifactsToken,
+      });
+    }
+
+    saved.automation = execution.automation;
+    saved.execution = execution;
+    return this.serializeDetail(saved);
+  }
+
   async updateVisibility(id: string, isPublic: boolean) {
     const artifact = await this.artifactsRepo.findOne({
       where: { id },
@@ -188,6 +284,13 @@ export class ArtifactsService {
     }
     artifact.isPublic = isPublic;
     const saved = await this.artifactsRepo.save(artifact);
+    if (isPublic && artifact.execution && !artifact.execution.publicArtifactsToken) {
+      const nextToken = generatePublicToken();
+      artifact.execution.publicArtifactsToken = nextToken;
+      await this.executionsRepo.update(artifact.execution.id, {
+        publicArtifactsToken: nextToken,
+      });
+    }
     saved.automation = artifact.automation;
     saved.execution = artifact.execution;
     return this.serializeDetail(saved);

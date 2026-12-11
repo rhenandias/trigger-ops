@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="212" height="64" viewBox="0 0 212 64" fill="none">
+  <rect x="2" y="6" width="52" height="52" rx="13" fill="#09090b" stroke="#27272a" stroke-width="1.5" />
+  <g transform="translate(2, 6) scale(1.625)">
+    <path
+      d="M24.5 16h-2.9a1.6 1.6 0 0 0-1.5 1.1l-1.9 5.5a.2.2 0 0 1-.4 0L14.2 9.4a.2.2 0 0 0-.4 0l-1.9 5.5a1.6 1.6 0 0 1-1.5 1.1H7.5"
+      stroke="#ffffff"
+      stroke-width="2.2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+  <text
+    x="66"
+    y="31"
+    fill="#09090b"
+    font-family="'Geist Variable', 'Geist', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    font-size="23"
+    font-weight="700"
+    letter-spacing="-0.03em"
+  >
+    Trigger Ops
+  </text>
+  <text
+    x="67"
+    y="49"
+    fill="#71717a"
+    font-family="'Geist Variable', 'Geist', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    font-size="13"
+    font-weight="500"
+    letter-spacing="-0.01em"
+  >
+    Orquestração &amp; Agentes
+  </text>
+</svg>

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Ban,
@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FilePlus2,
   FileText,
   Globe,
   Loader2,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,6 +44,16 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -54,6 +66,10 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuth } from '@/contexts/auth-context'
+import {
+  resolveBackNavigation,
+  useListStateStore,
+} from '@/contexts/list-state-context'
 import { api, type ExecutionDetail } from '@/lib/api'
 import { renderStatusBadge } from '@/pages/executions-page'
 
@@ -132,9 +148,15 @@ function parseRawLogLines(lines: string[]): {
 export function ExecutionDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
+  const location = useLocation()
   const navigate = useNavigate()
   const { user } = useAuth()
+  const listStore = useListStateStore()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
+  const { returnPath, returnLabel, returnState } = useMemo(
+    () => resolveBackNavigation(location.state, '/executions', 'Execuções'),
+    [location.state],
+  )
   const [detail, setDetail] = useState<ExecutionDetail | null>(null)
   const [liveLines, setLiveLines] = useState<string[]>([])
   const [activeTab, setActiveTab] = useState<'response' | 'artifacts' | 'logs' | 'deliveries' | 'meta'>(() =>
@@ -148,6 +170,13 @@ export function ExecutionDetailPage() {
   const [togglingArtifactId, setTogglingArtifactId] = useState<string | null>(null)
   const [canceling, setCanceling] = useState(false)
   const [redeliveringId, setRedeliveringId] = useState<string | null>(null)
+  const [artifactDialogOpen, setArtifactDialogOpen] = useState(false)
+  const [manualTitle, setManualTitle] = useState('')
+  const [manualFilename, setManualFilename] = useState('')
+  const [manualFilenameTouched, setManualFilenameTouched] = useState(false)
+  const [manualIsPublic, setManualIsPublic] = useState(false)
+  const [creatingArtifact, setCreatingArtifact] = useState(false)
+  const [artifactError, setArtifactError] = useState<string | null>(null)
   const logEndRef = useRef<HTMLDivElement | null>(null)
 
   const fetchDetail = async (isInitial = false) => {
@@ -264,7 +293,87 @@ export function ExecutionDetailPage() {
   const handleDelete = async () => {
     if (!id) return
     await api.deleteExecution(id)
-    navigate('/executions')
+    listStore?.removeSelectedFromList('executions', id)
+    listStore?.removeSelectedFromList('dashboard_executions', id)
+    const nextState =
+      returnState && returnState.restoredSnapshot
+        ? {
+            ...returnState,
+            restoredSnapshot: {
+              ...returnState.restoredSnapshot,
+              selectedIds: returnState.restoredSnapshot.selectedIds?.filter(
+                (selId) => selId !== id,
+              ),
+            },
+          }
+        : returnState
+    navigate(returnPath, { state: nextState })
+  }
+
+  const slugifyFilename = (text: string) => {
+    const base =
+      text
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 100) || 'artefato'
+    return `${base}.md`
+  }
+
+  const openGenerateArtifactModal = () => {
+    if (!detail || !displayResponse) return
+    const h1Match = displayResponse.match(/^#\s+(.+)$/m)
+    const suggestedTitle =
+      h1Match && h1Match[1].trim()
+        ? h1Match[1].trim().slice(0, 140)
+        : `Relatório — ${detail.automationName}`
+    setManualTitle(suggestedTitle)
+    setManualFilename(slugifyFilename(suggestedTitle))
+    setManualFilenameTouched(false)
+    setManualIsPublic(false)
+    setArtifactError(null)
+    setArtifactDialogOpen(true)
+  }
+
+  const handleManualTitleChange = (nextTitle: string) => {
+    setManualTitle(nextTitle)
+    if (!manualFilenameTouched) {
+      setManualFilename(slugifyFilename(nextTitle))
+    }
+  }
+
+  const handleCreateManualArtifact = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!detail || !displayResponse) return
+    setCreatingArtifact(true)
+    setArtifactError(null)
+    try {
+      const created = await api.createManualArtifact({
+        executionId: detail.id,
+        title: manualTitle.trim() || undefined,
+        filename: manualFilename.trim() || undefined,
+        content: displayResponse,
+        isPublic: manualIsPublic,
+      })
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: [...(prev.artifacts || []), created],
+            }
+          : prev,
+      )
+      setArtifactDialogOpen(false)
+      setActiveTab('artifacts')
+    } catch (err) {
+      setArtifactError(
+        err instanceof Error ? err.message : 'Erro ao gerar artefato manualmente.',
+      )
+    } finally {
+      setCreatingArtifact(false)
+    }
   }
 
   if (!detail || !initialTabSet) {
@@ -282,8 +391,9 @@ export function ExecutionDetailPage() {
             variant="outline"
             size="icon"
             nativeButton={false}
-            render={<Link to="/executions" />}
-            aria-label="Voltar"
+            render={<Link to={returnPath} state={returnState} />}
+            aria-label={`Voltar para ${returnLabel}`}
+            title={`Voltar para ${returnLabel}`}
           >
             <ArrowLeft className="size-4" />
           </Button>
@@ -374,7 +484,18 @@ export function ExecutionDetailPage() {
                 </CardDescription>
               </div>
               {displayResponse && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canEdit && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={openGenerateArtifactModal}
+                    >
+                      <FilePlus2 className="mr-1.5 size-3.5 text-fuchsia-600 dark:text-fuchsia-400" />
+                      Gerar artefato
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
@@ -734,6 +855,107 @@ export function ExecutionDetailPage() {
           </div>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={artifactDialogOpen} onOpenChange={setArtifactDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleCreateManualArtifact} className="space-y-4">
+            <DialogHeader>
+              <div className="flex items-center gap-2">
+                <FilePlus2 className="size-5 text-fuchsia-600 dark:text-fuchsia-400" />
+                <DialogTitle>Gerar artefato desta resposta</DialogTitle>
+              </div>
+              <DialogDescription>
+                Cria um documento Markdown vinculado a esta execução a partir da resposta gerada, permitindo controlar sua visibilidade.
+              </DialogDescription>
+            </DialogHeader>
+
+            {artifactError && (
+              <Alert variant="destructive">
+                <AlertDescription>{artifactError}</AlertDescription>
+              </Alert>
+            )}
+
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="manual-artifact-title">Título do artefato</Label>
+                <Input
+                  id="manual-artifact-title"
+                  value={manualTitle}
+                  onChange={(e) => handleManualTitleChange(e.target.value)}
+                  placeholder="Ex: Relatório de Diagnóstico"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="manual-artifact-filename">Nome do arquivo (.md)</Label>
+                <Input
+                  id="manual-artifact-filename"
+                  value={manualFilename}
+                  onChange={(e) => {
+                    setManualFilenameTouched(true)
+                    setManualFilename(e.target.value)
+                  }}
+                  placeholder="relatorio-diagnostico.md"
+                  className="font-mono text-xs"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3">
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="manual-artifact-public"
+                    className="flex cursor-pointer items-center gap-1.5 text-sm font-medium"
+                  >
+                    <Globe
+                      className={`size-3.5 ${
+                        manualIsPublic
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-muted-foreground'
+                      }`}
+                    />
+                    <span>Tornar artefato público</span>
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Por padrão o artefato é criado como privado. Ative esta opção para disponibilizá-lo via link público sem login.
+                  </p>
+                </div>
+                <Switch
+                  id="manual-artifact-public"
+                  checked={manualIsPublic}
+                  onCheckedChange={setManualIsPublic}
+                  aria-label="Tornar artefato público"
+                />
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setArtifactDialogOpen(false)}
+                disabled={creatingArtifact}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={creatingArtifact}>
+                {creatingArtifact ? (
+                  <>
+                    <Loader2 className="mr-2 size-4 animate-spin" />
+                    Gerando...
+                  </>
+                ) : (
+                  <>
+                    <FilePlus2 className="mr-2 size-4" />
+                    Gerar artefato
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

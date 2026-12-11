@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
@@ -17,6 +17,25 @@ import {
   PROMPT_TEMPLATE_VARIABLES,
   PromptRepositoryContext,
 } from './prompt-composer.util';
+
+export const BRANDING_CONFIG_SETTING_KEY = 'branding.config';
+const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB por imagem
+const DATA_URL_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i;
+
+export interface BrandingConfig {
+  showLoginLogo: boolean;
+  loginLogoDataUrl: string | null;
+  menuExpandedLogoDataUrl: string | null;
+  menuCollapsedLogoDataUrl: string | null;
+  updatedAt: Date | null;
+}
+
+interface StoredBrandingPayload {
+  showLoginLogo?: boolean;
+  loginLogoDataUrl?: string | null;
+  menuExpandedLogoDataUrl?: string | null;
+  menuCollapsedLogoDataUrl?: string | null;
+}
 
 @Injectable()
 export class SettingsService {
@@ -65,6 +84,111 @@ export class SettingsService {
     });
     await this.settingsRepo.save(entity);
     return this.getPromptTemplateConfig();
+  }
+
+  private validateLogoDataUrl(value: string | null | undefined, label: string): string | null {
+    if (value === null || value === undefined) return null;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+
+    const match = trimmed.match(DATA_URL_IMAGE_RE);
+    if (!match) {
+      throw new BadRequestException(
+        `${label}: formato de imagem inválido. Envie PNG, JPG, WEBP, GIF ou SVG.`,
+      );
+    }
+
+    const base64Data = match[2].replace(/\s+/g, '');
+    const approxBytes = Math.floor((base64Data.length * 3) / 4);
+    if (approxBytes > MAX_LOGO_BYTES) {
+      throw new BadRequestException(`${label}: a imagem excede o tamanho máximo de 2 MB.`);
+    }
+
+    return `data:image/${match[1].toLowerCase()};base64,${base64Data}`;
+  }
+
+  async getBrandingConfig(): Promise<BrandingConfig> {
+    const record = await this.settingsRepo.findOne({
+      where: { key: BRANDING_CONFIG_SETTING_KEY },
+    });
+
+    if (!record?.value) {
+      return {
+        showLoginLogo: true,
+        loginLogoDataUrl: null,
+        menuExpandedLogoDataUrl: null,
+        menuCollapsedLogoDataUrl: null,
+        updatedAt: null,
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(record.value) as StoredBrandingPayload;
+      return {
+        showLoginLogo: parsed.showLoginLogo !== false,
+        loginLogoDataUrl: parsed.loginLogoDataUrl ?? null,
+        menuExpandedLogoDataUrl: parsed.menuExpandedLogoDataUrl ?? null,
+        menuCollapsedLogoDataUrl: parsed.menuCollapsedLogoDataUrl ?? null,
+        updatedAt: record.updatedAt ?? null,
+      };
+    } catch {
+      return {
+        showLoginLogo: true,
+        loginLogoDataUrl: null,
+        menuExpandedLogoDataUrl: null,
+        menuCollapsedLogoDataUrl: null,
+        updatedAt: null,
+      };
+    }
+  }
+
+  async updateBrandingConfig(input: {
+    showLoginLogo?: boolean;
+    loginLogoDataUrl?: string | null;
+    menuExpandedLogoDataUrl?: string | null;
+    menuCollapsedLogoDataUrl?: string | null;
+  }): Promise<BrandingConfig> {
+    const current = await this.getBrandingConfig();
+
+    const nextShowLoginLogo =
+      input.showLoginLogo !== undefined ? Boolean(input.showLoginLogo) : current.showLoginLogo;
+    const nextLoginLogo =
+      input.loginLogoDataUrl !== undefined
+        ? this.validateLogoDataUrl(input.loginLogoDataUrl, 'Logo da tela de login')
+        : current.loginLogoDataUrl;
+    const nextMenuExpandedLogo =
+      input.menuExpandedLogoDataUrl !== undefined
+        ? this.validateLogoDataUrl(input.menuExpandedLogoDataUrl, 'Logo do menu (expandido)')
+        : current.menuExpandedLogoDataUrl;
+    const nextMenuCollapsedLogo =
+      input.menuCollapsedLogoDataUrl !== undefined
+        ? this.validateLogoDataUrl(input.menuCollapsedLogoDataUrl, 'Logo do menu (comprimido)')
+        : current.menuCollapsedLogoDataUrl;
+
+    const isDefault =
+      nextShowLoginLogo === true &&
+      !nextLoginLogo &&
+      !nextMenuExpandedLogo &&
+      !nextMenuCollapsedLogo;
+
+    if (isDefault) {
+      await this.settingsRepo.delete({ key: BRANDING_CONFIG_SETTING_KEY });
+      return this.getBrandingConfig();
+    }
+
+    const payload: StoredBrandingPayload = {
+      showLoginLogo: nextShowLoginLogo,
+      loginLogoDataUrl: nextLoginLogo,
+      menuExpandedLogoDataUrl: nextMenuExpandedLogo,
+      menuCollapsedLogoDataUrl: nextMenuCollapsedLogo,
+    };
+
+    const entity = this.settingsRepo.create({
+      key: BRANDING_CONFIG_SETTING_KEY,
+      value: JSON.stringify(payload),
+    });
+    await this.settingsRepo.save(entity);
+    return this.getBrandingConfig();
   }
 
   async previewPrompt(input: {

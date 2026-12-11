@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  FileText,
   History,
   Loader2,
   RefreshCw,
@@ -36,6 +37,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Table,
   TableBody,
@@ -47,6 +49,8 @@ import {
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/contexts/auth-context'
+import { usePersistedListFilters } from '@/contexts/list-state-context'
+import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
   type AutomationItem,
@@ -89,7 +93,7 @@ export function renderStatusBadge(status: ExecutionStatus) {
     case 'CANCELED':
       return <Badge variant="outline">Cancelada</Badge>
     case 'SKIPPED':
-      return <Badge variant="secondary">Ignorada (0 tokens)</Badge>
+      return <Badge variant="secondary">Ignorada</Badge>
     default:
       return <Badge variant="secondary">{status}</Badge>
   }
@@ -103,8 +107,25 @@ export function ExecutionsPage() {
   const [automations, setAutomations] = useState<AutomationItem[]>([])
   const [viewMode, setViewMode] = useViewMode('executions', 'table')
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
+  const {
+    search,
+    setSearch,
+    filterValues,
+    setFilterValues,
+    buildDetailNavState,
+  } = usePersistedListFilters('executions')
+
+  const visibleIds = useMemo(() => items.map((item) => item.id), [items])
+  const {
+    selectedCount,
+    isSelected,
+    toggleOne,
+    toggleAllVisible,
+    allVisibleSelected,
+    someVisibleSelected,
+    removeSelected,
+    clearSelection,
+  } = useRowSelection(visibleIds, 'executions')
 
   const filterDefinitions = useMemo<FilterFieldDefinition[]>(
     () => [
@@ -119,7 +140,7 @@ export function ExecutionsPage() {
           { value: 'RUNNING', label: 'Executando' },
           { value: 'QUEUED', label: 'Na fila' },
           { value: 'CANCELED', label: 'Cancelada' },
-          { value: 'SKIPPED', label: 'Ignorada (0 tokens)' },
+          { value: 'SKIPPED', label: 'Ignorada' },
         ],
       },
       {
@@ -131,6 +152,15 @@ export function ExecutionsPage() {
           { value: 'CRON', label: 'Agendamento (Cron)' },
           { value: 'WEBHOOK', label: 'Webhook' },
           { value: 'API', label: 'API' },
+        ],
+      },
+      {
+        key: 'hasArtifacts',
+        label: 'Artefatos',
+        allLabel: 'Todas as execuções',
+        options: [
+          { value: 'WITH_ARTIFACTS', label: 'Com artefatos gerados' },
+          { value: 'WITHOUT_ARTIFACTS', label: 'Sem artefatos' },
         ],
       },
       {
@@ -149,11 +179,18 @@ export function ExecutionsPage() {
   const load = async () => {
     setLoading(true)
     try {
+      const hasArtifactsParam =
+        filterValues.hasArtifacts === 'WITH_ARTIFACTS'
+          ? 'true'
+          : filterValues.hasArtifacts === 'WITHOUT_ARTIFACTS'
+            ? 'false'
+            : undefined
       const [execList, autoList] = await Promise.all([
         api.listExecutions({
           automationId: filterValues.automationId || undefined,
           status: (filterValues.status as ExecutionStatus | undefined) || undefined,
           triggerType: filterValues.triggerType || undefined,
+          hasArtifacts: hasArtifactsParam,
           search: search.trim() || undefined,
         }),
         automations.length === 0
@@ -169,7 +206,15 @@ export function ExecutionsPage() {
 
   const handleDelete = async (id: string) => {
     await api.deleteExecution(id)
+    removeSelected(id)
     await load()
+  }
+
+  const openExecutionDetail = (id: string, tab?: 'artifacts') => {
+    const target = tab ? `/executions/${id}?tab=${tab}` : `/executions/${id}`
+    navigate(target, {
+      state: buildDetailNavState('/executions', 'Execuções'),
+    })
   }
 
   useEffect(() => {
@@ -180,6 +225,7 @@ export function ExecutionsPage() {
   }, [filterValues, search])
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
+  const totalCols = canEdit ? 9 : 8
 
   return (
     <div className="space-y-6">
@@ -206,6 +252,8 @@ export function ExecutionsPage() {
         filters={filterDefinitions}
         filterValues={filterValues}
         onFilterValuesChange={setFilterValues}
+        selectedCount={selectedCount}
+        onClearSelection={clearSelection}
       />
 
       {viewMode === 'table' ? (
@@ -218,8 +266,18 @@ export function ExecutionsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      onCheckedChange={() => toggleAllVisible()}
+                      disabled={loading || items.length === 0}
+                      aria-label="Selecionar todas as execuções listadas"
+                    />
+                  </TableHead>
                   <TableHead>Automação</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Artefatos</TableHead>
                   <TableHead>Gatilho</TableHead>
                   <TableHead>Provedor / Modelo</TableHead>
                   <TableHead>Duração</TableHead>
@@ -230,14 +288,14 @@ export function ExecutionsPage() {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={canEdit ? 7 : 6}>
+                    <TableCell colSpan={totalCols}>
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
                 ) : items.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={canEdit ? 7 : 6}
+                      colSpan={totalCols}
                       className="text-center text-sm text-muted-foreground"
                     >
                       {isFiltering
@@ -246,74 +304,103 @@ export function ExecutionsPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((item) => (
-                    <TableRow
-                      key={item.id}
-                      className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => navigate(`/executions/${item.id}`)}
-                    >
-                      <TableCell className="font-medium">
-                        <div className="flex items-center gap-2">
-                          <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          <div>
-                            <div>{item.automationName}</div>
-                            {item.automationSlug && (
-                              <div className="font-mono text-xs font-normal text-muted-foreground">
-                                {item.automationSlug}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>{renderStatusBadge(item.status)}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{item.triggerType}</Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {item.aiProviderUsed
-                          ? `${item.aiProviderUsed} · ${item.aiModelUsed || 'padrão'}`
-                          : 'Script puro'}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {item.durationMs !== null ? `${(item.durationMs / 1000).toFixed(1)}s` : '—'}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {new Date(item.createdAt).toLocaleString('pt-BR')}
-                      </TableCell>
-                      {canEdit && (
-                        <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                          <AlertDialog>
-                            <AlertDialogTrigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Remover execução"
-                                  title="Remover execução"
-                                >
-                                  <Trash2 className="size-4 text-destructive" />
-                                </Button>
-                              }
-                            />
-                            <AlertDialogContent>
-                              <AlertDialogHeader>
-                                <AlertDialogTitle>Remover execução do histórico?</AlertDialogTitle>
-                                <AlertDialogDescription>
-                                  O registro da execução de <strong>{item.automationName}</strong> será removido do histórico visível.
-                                </AlertDialogDescription>
-                              </AlertDialogHeader>
-                              <AlertDialogFooter>
-                                <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                                <AlertDialogAction onClick={() => handleDelete(item.id)}>
-                                  Remover
-                                </AlertDialogAction>
-                              </AlertDialogFooter>
-                            </AlertDialogContent>
-                          </AlertDialog>
+                  items.map((item) => {
+                    const artCount = item.artifactsCount ?? 0
+                    return (
+                      <TableRow
+                        key={item.id}
+                        data-state={isSelected(item.id) ? 'selected' : undefined}
+                        className="cursor-pointer hover:bg-muted/50"
+                        onClick={() => openExecutionDetail(item.id)}
+                      >
+                        <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                          <Checkbox
+                            checked={isSelected(item.id)}
+                            onCheckedChange={(checked) => toggleOne(item.id, Boolean(checked))}
+                            aria-label={`Selecionar execução de ${item.automationName}`}
+                          />
                         </TableCell>
-                      )}
-                    </TableRow>
-                  ))
+                        <TableCell className="font-medium">
+                          <div className="flex items-center gap-2">
+                            <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <div>
+                              <div>{item.automationName}</div>
+                              {item.automationSlug && (
+                                <div className="font-mono text-xs font-normal text-muted-foreground">
+                                  {item.automationSlug}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell>{renderStatusBadge(item.status)}</TableCell>
+                        <TableCell onClick={(e) => e.stopPropagation()}>
+                          {artCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => openExecutionDetail(item.id, 'artifacts')}
+                              title="Abrir aba de artefatos desta execução"
+                              className="inline-flex items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <Badge
+                                variant="secondary"
+                                className="cursor-pointer gap-1 text-fuchsia-700 transition-colors hover:bg-fuchsia-500/20 dark:text-fuchsia-400"
+                              >
+                                <FileText className="size-3" />
+                                {artCount} {artCount === 1 ? 'artefato' : 'artefatos'}
+                              </Badge>
+                            </button>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline">{item.triggerType}</Badge>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {item.aiProviderUsed
+                            ? `${item.aiProviderUsed} · ${item.aiModelUsed || 'padrão'}`
+                            : 'Script puro'}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {item.durationMs !== null ? `${(item.durationMs / 1000).toFixed(1)}s` : '—'}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {new Date(item.createdAt).toLocaleString('pt-BR')}
+                        </TableCell>
+                        {canEdit && (
+                          <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                            <AlertDialog>
+                              <AlertDialogTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="Remover execução"
+                                    title="Remover execução"
+                                  >
+                                    <Trash2 className="size-4 text-destructive" />
+                                  </Button>
+                                }
+                              />
+                              <AlertDialogContent>
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>Remover execução do histórico?</AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    O registro da execução de <strong>{item.automationName}</strong> será removido do histórico visível.
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                  <AlertDialogAction onClick={() => handleDelete(item.id)}>
+                                    Remover
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    )
+                  })
                 )}
               </TableBody>
             </Table>
@@ -331,78 +418,109 @@ export function ExecutionsPage() {
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {items.map((item) => (
-            <Card
-              key={item.id}
-              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
-              onClick={() => navigate(`/executions/${item.id}`)}
-            >
-              <CardHeader className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <CardTitle className="text-base">{item.automationName}</CardTitle>
+          {items.map((item) => {
+            const artCount = item.artifactsCount ?? 0
+            return (
+              <Card
+                key={item.id}
+                className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
+                  isSelected(item.id) ? 'ring-2 ring-primary/40' : ''
+                }`}
+                onClick={() => openExecutionDetail(item.id)}
+              >
+                <CardHeader className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(item.id)}
+                          onCheckedChange={(checked) => toggleOne(item.id, Boolean(checked))}
+                          aria-label={`Selecionar execução de ${item.automationName}`}
+                        />
+                      </div>
+                      <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <CardTitle className="text-base">{item.automationName}</CardTitle>
+                    </div>
+                    {renderStatusBadge(item.status)}
                   </div>
-                  {renderStatusBadge(item.status)}
-                </div>
-                <CardDescription className="space-y-0.5 text-xs">
-                  {item.automationSlug && (
-                    <div className="font-mono">{item.automationSlug}</div>
-                  )}
-                  <div>{new Date(item.createdAt).toLocaleString('pt-BR')}</div>
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-2 text-xs text-muted-foreground">
-                <div className="flex flex-wrap gap-1.5">
-                  <Badge variant="outline">{item.triggerType}</Badge>
-                  <Badge variant="secondary">
-                    {item.aiProviderUsed
-                      ? `${item.aiProviderUsed} · ${item.aiModelUsed || 'padrão'}`
-                      : 'Script puro'}
-                  </Badge>
-                </div>
-                <p>
-                  Duração: {item.durationMs !== null ? `${(item.durationMs / 1000).toFixed(1)}s` : '—'}
-                </p>
-              </CardContent>
-              {canEdit && (
-                <CardFooter
-                  className="justify-end border-t pt-3"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <AlertDialog>
-                    <AlertDialogTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive"
-                          aria-label="Remover execução"
+                  <CardDescription className="space-y-0.5 text-xs">
+                    {item.automationSlug && (
+                      <div className="font-mono">{item.automationSlug}</div>
+                    )}
+                    <div>{new Date(item.createdAt).toLocaleString('pt-BR')}</div>
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge variant="outline">{item.triggerType}</Badge>
+                    <Badge variant="secondary">
+                      {item.aiProviderUsed
+                        ? `${item.aiProviderUsed} · ${item.aiModelUsed || 'padrão'}`
+                        : 'Script puro'}
+                    </Badge>
+                    {artCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openExecutionDetail(item.id, 'artifacts')
+                        }}
+                        title="Abrir aba de artefatos desta execução"
+                        className="inline-flex items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Badge
+                          variant="secondary"
+                          className="cursor-pointer gap-1 text-fuchsia-700 transition-colors hover:bg-fuchsia-500/20 dark:text-fuchsia-400"
                         >
-                          <Trash2 className="mr-1.5 size-3.5" />
-                          Remover
-                        </Button>
-                      }
-                    />
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Remover execução do histórico?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                          O registro da execução de <strong>{item.automationName}</strong> será removido do histórico visível.
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => handleDelete(item.id)}>
-                          Remover
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </CardFooter>
-              )}
-            </Card>
-          ))}
+                          <FileText className="size-3" />
+                          {artCount} {artCount === 1 ? 'artefato' : 'artefatos'}
+                        </Badge>
+                      </button>
+                    )}
+                  </div>
+                  <p>
+                    Duração: {item.durationMs !== null ? `${(item.durationMs / 1000).toFixed(1)}s` : '—'}
+                  </p>
+                </CardContent>
+                {canEdit && (
+                  <CardFooter
+                    className="justify-end border-t pt-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <AlertDialog>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-destructive"
+                            aria-label="Remover execução"
+                          >
+                            <Trash2 className="mr-1.5 size-3.5" />
+                            Remover
+                          </Button>
+                        }
+                      />
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Remover execução do histórico?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            O registro da execução de <strong>{item.automationName}</strong> será removido do histórico visível.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                          <AlertDialogAction onClick={() => handleDelete(item.id)}>
+                            Remover
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  </CardFooter>
+                )}
+              </Card>
+            )
+          })}
         </div>
       )}
     </div>

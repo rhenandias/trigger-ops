@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
-  Activity,
   Check,
   Copy,
   Download,
@@ -15,6 +14,7 @@ import { MarkdownViewer } from '@/components/markdown-viewer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { defaultSquareLogo, useBranding } from '@/contexts/branding-context'
 import {
   api,
   type PublicArtifactDetail,
@@ -44,6 +44,7 @@ interface PublicArtifactPageProps {
 
 export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
   const { token } = useParams<{ token: string }>()
+  const { branding } = useBranding()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [singleData, setSingleData] = useState<PublicArtifactDetail | null>(null)
@@ -118,8 +119,12 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
       <header className="sticky top-0 z-10 border-b bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Activity className="size-4" />
+            <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md">
+              <img
+                src={branding.menuExpandedLogoDataUrl || defaultSquareLogo}
+                alt="Logo"
+                className="size-8 object-contain"
+              />
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold">

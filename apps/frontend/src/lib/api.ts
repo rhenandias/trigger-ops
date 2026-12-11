@@ -325,6 +325,7 @@ export interface ExecutionSummary {
   aiModelUsed: string | null
   exitCode: number | null
   durationMs: number | null
+  artifactsCount?: number
   startedAt: string | null
   finishedAt: string | null
   createdAt: string
@@ -433,6 +434,14 @@ export interface PromptPreviewResult {
   credentialsContext: string
   isCustomEnvelope: boolean
   credentialCount: number
+}
+
+export interface BrandingConfig {
+  showLoginLogo: boolean
+  loginLogoDataUrl: string | null
+  menuExpandedLogoDataUrl: string | null
+  menuCollapsedLogoDataUrl: string | null
+  updatedAt: string | null
 }
 
 export function getStoredToken(): string | null {
@@ -690,6 +699,7 @@ export const api = {
           automationId?: string
           status?: ExecutionStatus
           triggerType?: string
+          hasArtifacts?: 'true' | 'false'
           search?: string
           limit?: number
         },
@@ -702,6 +712,7 @@ export const api = {
     if (filters.automationId) params.set('automationId', filters.automationId)
     if (filters.status) params.set('status', filters.status)
     if (filters.triggerType) params.set('triggerType', filters.triggerType)
+    if (filters.hasArtifacts) params.set('hasArtifacts', filters.hasArtifacts)
     if (filters.search?.trim()) params.set('search', filters.search.trim())
     if (filters.limit) params.set('limit', String(filters.limit))
     const qs = params.toString()
@@ -727,12 +738,29 @@ export const api = {
     return `/api/executions/${id}/stream?token=${encodeURIComponent(token)}`
   },
 
-  // Settings (Prompt Global)
+  // Settings (Prompt Global & Branding White Label)
   getPromptTemplate: () => request<PromptTemplateConfig>('/settings/prompt-template'),
   updatePromptTemplate: (template: string | null) =>
     request<PromptTemplateConfig>('/settings/prompt-template', {
       method: 'PUT',
       body: JSON.stringify({ template }),
+    }),
+  getBranding: async (): Promise<BrandingConfig> => {
+    const response = await fetch('/api/settings/branding', { cache: 'no-store' })
+    if (!response.ok) {
+      throw new Error('Falha ao carregar configurações de identidade visual.')
+    }
+    return response.json() as Promise<BrandingConfig>
+  },
+  updateBranding: (payload: {
+    showLoginLogo?: boolean
+    loginLogoDataUrl?: string | null
+    menuExpandedLogoDataUrl?: string | null
+    menuCollapsedLogoDataUrl?: string | null
+  }) =>
+    request<BrandingConfig>('/settings/branding', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
   previewPrompt: (payload: {
     promptTemplate?: string
@@ -839,6 +867,18 @@ export const api = {
     return request<ArtifactSummary[]>(qs ? `/artifacts?${qs}` : '/artifacts')
   },
   getArtifact: (id: string) => request<ArtifactDetail>(`/artifacts/${id}`),
+  createManualArtifact: (payload: {
+    executionId: string
+    title?: string
+    filename?: string
+    summary?: string
+    content?: string
+    isPublic: boolean
+  }) =>
+    request<ArtifactDetail>('/artifacts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   updateArtifactVisibility: (id: string, isPublic: boolean) =>
     request<ArtifactDetail>(`/artifacts/${id}/visibility`, {
       method: 'PATCH',

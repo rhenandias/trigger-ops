@@ -88,18 +88,31 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ViewModeToggle, useViewMode } from "@/components/view-mode-toggle";
 import { useAuth } from "@/contexts/auth-context";
+import { usePersistedListFilters } from "@/contexts/list-state-context";
+import { useRowSelection } from "@/hooks/use-row-selection";
 import {
   api,
   type AutomationItem,
   type AiProviderItem,
   type CodeRepositoryItem,
   type CredentialItem,
+  type CredentialType,
   type ExecutionMode,
   type NotificationChannelItem,
   type RepositoryAccessMode,
   type RepositoryPermission,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+const CREDENTIAL_CATEGORY_LABELS: Record<CredentialType, string> = {
+  SSH: "Servidor SSH",
+  AWS_CLI: "AWS CLI",
+  SUPABASE_CLI: "Supabase CLI",
+  GITHUB_CLI: "GitHub CLI",
+  UPTIME_KUMA: "Uptime Kuma",
+  PORTAINER: "Portainer",
+  CUSTOM_ENV: "Variáveis Customizadas (ENV)",
+};
 
 const MODE_LABELS: Record<ExecutionMode, string> = {
   AI_PROMPT: "Prompt de IA",
@@ -150,8 +163,13 @@ export function AutomationsPage() {
   const [codeRepos, setCodeRepos] = useState<CodeRepositoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [listSearch, setListSearch] = useState("");
-  const [listFilters, setListFilters] = useState<Record<string, string>>({});
+  const {
+    search: listSearch,
+    setSearch: setListSearch,
+    filterValues: listFilters,
+    setFilterValues: setListFilters,
+    buildDetailNavState,
+  } = usePersistedListFilters("automations");
 
   // Modal Criar / Editar / Visualizar
   const [editorOpen, setEditorOpen] = useState(false);
@@ -184,6 +202,7 @@ export function AutomationsPage() {
   const [artifactsEnabled, setArtifactsEnabled] = useState(false);
   const [artifactsPublicByDefault, setArtifactsPublicByDefault] = useState(false);
   const [credSearch, setCredSearch] = useState("");
+  const [credTypeFilter, setCredTypeFilter] = useState<string>("ALL");
   const [channelSearch, setChannelSearch] = useState("");
   const [repoSearch, setRepoSearch] = useState("");
   // Gatilhos (Cron + Webhook)
@@ -361,6 +380,21 @@ export function AutomationsPage() {
     });
   }, [cards, listSearch, listFilters]);
 
+  const visibleCardIds = useMemo(
+    () => filteredCards.map((card) => card.id),
+    [filteredCards],
+  );
+  const {
+    selectedCount,
+    isSelected,
+    toggleOne,
+    toggleAllVisible,
+    allVisibleSelected,
+    someVisibleSelected,
+    removeSelected,
+    clearSelection,
+  } = useRowSelection(visibleCardIds, "automations");
+
   // Categorias dinâmicas: existentes nos cards + padrões + categoria atual
   const availableCategories = useMemo(() => {
     const map = new Map<string, string>();
@@ -434,16 +468,55 @@ export function AutomationsPage() {
     selectedRepoBindings,
   ]);
 
+  const credentialCategoryOptions = useMemo(() => {
+    const knownOrder: CredentialType[] = [
+      "SSH",
+      "GITHUB_CLI",
+      "AWS_CLI",
+      "SUPABASE_CLI",
+      "PORTAINER",
+      "UPTIME_KUMA",
+      "CUSTOM_ENV",
+    ];
+    const seen = new Set<string>();
+    const opts: Array<{ value: string; label: string }> = [];
+    for (const type of knownOrder) {
+      seen.add(type);
+      opts.push({
+        value: type,
+        label: CREDENTIAL_CATEGORY_LABELS[type] || type,
+      });
+    }
+    for (const cred of credentials) {
+      if (!seen.has(cred.type)) {
+        seen.add(cred.type);
+        opts.push({
+          value: cred.type,
+          label: CREDENTIAL_CATEGORY_LABELS[cred.type] || cred.type,
+        });
+      }
+    }
+    return opts;
+  }, [credentials]);
+
   const filteredCredentials = useMemo(() => {
     const q = credSearch.trim().toLowerCase();
-    if (!q) return credentials;
-    return credentials.filter(
-      (c) =>
+    return credentials.filter((c) => {
+      if (credTypeFilter !== "ALL" && c.type !== credTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const typeLabel = (
+        CREDENTIAL_CATEGORY_LABELS[c.type] || c.type
+      ).toLowerCase();
+      return (
         c.name.toLowerCase().includes(q) ||
         c.slug.toLowerCase().includes(q) ||
-        c.type.toLowerCase().includes(q),
-    );
-  }, [credentials, credSearch]);
+        c.type.toLowerCase().includes(q) ||
+        typeLabel.includes(q)
+      );
+    });
+  }, [credentials, credSearch, credTypeFilter]);
 
   const filteredChannels = useMemo(() => {
     const q = channelSearch.trim().toLowerCase();
@@ -551,6 +624,7 @@ export function AutomationsPage() {
     setDefaultRepositoryPermission("READ_ONLY");
     setSelectedRepoBindings({});
     setCredSearch("");
+    setCredTypeFilter("ALL");
     setChannelSearch("");
     setRepoSearch("");
     setArtifactsEnabled(false);
@@ -572,6 +646,7 @@ export function AutomationsPage() {
     syncFormWithCard(card);
     setEditorTab("general");
     setCredSearch("");
+    setCredTypeFilter("ALL");
     setChannelSearch("");
     setRepoSearch("");
     setFieldErrors({});
@@ -777,7 +852,9 @@ export function AutomationsPage() {
       const res = await api.runAutomation(playCard.id, playArgs);
       setPlayCard(null);
       setEditorOpen(false);
-      navigate(`/executions/${res.executionId}`);
+      navigate(`/executions/${res.executionId}`, {
+        state: buildDetailNavState("/automations", "Automações"),
+      });
     } catch (err) {
       setPageError(
         err instanceof Error ? err.message : "Erro ao iniciar execução.",
@@ -805,6 +882,7 @@ export function AutomationsPage() {
   const handleDelete = async (id: string) => {
     try {
       await api.deleteAutomation(id);
+      removeSelected(id);
       if (editing?.id === id) {
         setEditorOpen(false);
         setEditing(null);
@@ -942,6 +1020,8 @@ export function AutomationsPage() {
             filters={listFilterDefinitions}
             filterValues={listFilters}
             onFilterValuesChange={setListFilters}
+            selectedCount={selectedCount}
+            onClearSelection={clearSelection}
           />
 
           {viewMode === "table" ? (
@@ -963,6 +1043,15 @@ export function AutomationsPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={allVisibleSelected}
+                          indeterminate={someVisibleSelected}
+                          onCheckedChange={() => toggleAllVisible()}
+                          disabled={filteredCards.length === 0}
+                          aria-label="Selecionar todas as automações listadas"
+                        />
+                      </TableHead>
                       <TableHead>Nome</TableHead>
                       <TableHead>Categoria</TableHead>
                       <TableHead>Modo</TableHead>
@@ -975,7 +1064,7 @@ export function AutomationsPage() {
                     {filteredCards.length === 0 ? (
                       <TableRow>
                         <TableCell
-                          colSpan={6}
+                          colSpan={7}
                           className="py-8 text-center text-sm text-muted-foreground"
                         >
                           Nenhuma automação encontrada para a busca ou filtros aplicados.
@@ -985,9 +1074,22 @@ export function AutomationsPage() {
                       filteredCards.map((card) => (
                   <TableRow
                     key={card.id}
+                    data-state={isSelected(card.id) ? "selected" : undefined}
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => openEdit(card)}
                   >
+                    <TableCell
+                      className="w-10"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Checkbox
+                        checked={isSelected(card.id)}
+                        onCheckedChange={(checked) =>
+                          toggleOne(card.id, Boolean(checked))
+                        }
+                        aria-label={`Selecionar automação ${card.name}`}
+                      />
+                    </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <FileCode2 className="size-4 shrink-0 text-violet-600 dark:text-violet-400" />
@@ -1108,13 +1210,25 @@ export function AutomationsPage() {
           {filteredCards.map((card) => (
             <Card
               key={card.id}
-              className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
+              className={cn(
+                "flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30",
+                isSelected(card.id) && "ring-2 ring-primary/40",
+              )}
               onClick={() => openEdit(card)}
             >
               <CardHeader className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected(card.id)}
+                          onCheckedChange={(checked) =>
+                            toggleOne(card.id, Boolean(checked))
+                          }
+                          aria-label={`Selecionar automação ${card.name}`}
+                        />
+                      </div>
                       <FileCode2 className="size-4 shrink-0 text-violet-600 dark:text-violet-400" />
                       <CardTitle className="text-base">{card.name}</CardTitle>
                     </div>
@@ -1310,7 +1424,7 @@ export function AutomationsPage() {
               }
               className="my-4"
             >
-              <TabsList className="grid w-full grid-cols-5">
+              <TabsList className="w-full md:grid md:grid-cols-5">
                 <TabsTrigger value="general" className="gap-1.5">
                   <span>Geral</span>
                   {Boolean(fieldErrors.name || fieldErrors.slug) && (
@@ -1843,14 +1957,43 @@ export function AutomationsPage() {
                       </p>
                     </div>
                     {credentials.length > 0 && (
-                      <div className="relative w-full sm:w-64">
-                        <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
-                        <Input
-                          value={credSearch}
-                          onChange={(e) => setCredSearch(e.target.value)}
-                          placeholder="Buscar credenciais..."
-                          className="h-8 pl-8 text-xs"
-                        />
+                      <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                        <Select
+                          value={credTypeFilter}
+                          onValueChange={(val) => setCredTypeFilter(val || "ALL")}
+                        >
+                          <SelectTrigger
+                            className="h-8 w-full text-xs sm:w-64"
+                            aria-label="Filtrar credenciais por categoria"
+                          >
+                            <SelectValue>
+                              {credTypeFilter === "ALL"
+                                ? "Todas as categorias"
+                                : CREDENTIAL_CATEGORY_LABELS[
+                                    credTypeFilter as CredentialType
+                                  ] || credTypeFilter}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent className="w-auto min-w-64">
+                            <SelectItem value="ALL">
+                              Todas as categorias
+                            </SelectItem>
+                            {credentialCategoryOptions.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <div className="relative w-full sm:w-56">
+                          <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+                          <Input
+                            value={credSearch}
+                            onChange={(e) => setCredSearch(e.target.value)}
+                            placeholder="Buscar credenciais..."
+                            className="h-8 pl-8 text-xs"
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1859,9 +2002,23 @@ export function AutomationsPage() {
                       Nenhuma credencial cadastrada no Hub ainda.
                     </p>
                   ) : filteredCredentials.length === 0 ? (
-                    <p className="py-3 text-center text-xs text-muted-foreground">
-                      Nenhuma credencial corresponde à busca.
-                    </p>
+                    <div className="flex flex-col items-center gap-1.5 py-3 text-center text-xs text-muted-foreground">
+                      <p>Nenhuma credencial corresponde ao filtro selecionado.</p>
+                      {(credTypeFilter !== "ALL" || credSearch.trim() !== "") && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => {
+                            setCredTypeFilter("ALL");
+                            setCredSearch("");
+                          }}
+                        >
+                          Limpar filtros de busca
+                        </Button>
+                      )}
+                    </div>
                   ) : (
                     <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-md border bg-background/50 p-2.5">
                       {filteredCredentials.map((cred) => (
