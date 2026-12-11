@@ -17,7 +17,12 @@ import {
   CredentialTestStatus,
   CredentialType,
 } from '../database/entities';
-import { CREDENTIAL_TYPE_SCHEMAS } from './credential-schemas';
+import {
+  CREDENTIAL_TYPE_SCHEMAS,
+  normalizeDatadogSite,
+  normalizeGrafanaBaseUrl,
+  normalizeN8nBaseUrl,
+} from './credential-schemas';
 import { CreateCredentialDto, UpdateCredentialDto } from './dto/credential.dto';
 
 const execFileAsync = promisify(execFile);
@@ -343,6 +348,210 @@ export class CredentialsService {
             ? `Portainer autenticado (${endpoints.length} ambiente(s): ${names || 'nenhum'})`
             : `Portainer autenticado em ${baseUrl}`;
         }
+      } else if (cred.type === CredentialType.N8N) {
+        const baseUrl = normalizeN8nBaseUrl(String(cred.metadata?.baseUrl || ''));
+        const allowInsecureTls = String(cred.metadata?.allowInsecureTls || '') === 'true';
+        const apiKey = (env.N8N_API_KEY || '').trim();
+        if (!baseUrl) {
+          throw new Error('URL do n8n não configurada.');
+        }
+        if (!apiKey) {
+          throw new Error('API Key do n8n não configurada.');
+        }
+        const endpointUrl = `${baseUrl}/api/v1/workflows?limit=1`;
+        const res = await httpGetWithTlsOption(endpointUrl, {
+          headers: {
+            'X-N8N-API-KEY': apiKey,
+            Accept: 'application/json',
+          },
+          allowInsecureTls,
+          timeoutMs: 10000,
+        });
+        if (!res.ok) {
+          const snippet = res.body.slice(0, 300);
+          ok = false;
+          message =
+            res.status === 401 || res.status === 403
+              ? `HTTP ${res.status} em ${endpointUrl} — API Key inválida ou API pública do n8n desativada.${snippet ? ` (${snippet})` : ''}`
+              : `HTTP ${res.status} em ${endpointUrl}${snippet ? `: ${snippet}` : ''}`;
+        } else {
+          let detail = '';
+          try {
+            const parsed = JSON.parse(res.body) as {
+              data?: Array<{ name?: string; id?: string }>;
+            };
+            if (Array.isArray(parsed?.data)) {
+              const sample = parsed.data[0]?.name ? ` — ex.: "${parsed.data[0].name}"` : '';
+              detail = ` (API v1 operacional${sample})`;
+            }
+          } catch {
+            // Mantém mensagem padrão caso o retorno não seja JSON
+          }
+          ok = true;
+          message = `n8n autenticado em ${baseUrl}${detail}${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+        }
+      } else if (cred.type === CredentialType.DATADOG) {
+        const site = normalizeDatadogSite(String(cred.metadata?.site || ''));
+        const authMode =
+          String(cred.metadata?.authMode || 'pat') === 'legacy_keys' ? 'legacy_keys' : 'pat';
+        if (!site) {
+          throw new Error('Site do Datadog não configurado (ex.: us5.datadoghq.com).');
+        }
+        const apiBaseUrl = `https://api.${site}`;
+
+        const extractUserInfo = (rawBody: string): string => {
+          try {
+            const parsed = JSON.parse(rawBody) as {
+              data?: {
+                attributes?: { email?: string; handle?: string; name?: string };
+              };
+            };
+            const attrs = parsed?.data?.attributes;
+            const label = attrs?.email || attrs?.handle || attrs?.name;
+            return label ? ` (${label})` : '';
+          } catch {
+            return '';
+          }
+        };
+
+        const isScopedPermissionError = (status: number, rawBody: string): boolean =>
+          status === 403 &&
+          /lacks required permission|missing.*scope|required_permission/i.test(rawBody);
+
+        if (authMode === 'legacy_keys') {
+          const apiKey = (env.DD_API_KEY || '').trim();
+          const appKey = (env.DD_APP_KEY || '').trim();
+          if (!apiKey) {
+            throw new Error('Datadog API Key (DD-API-KEY) não configurada.');
+          }
+          if (!appKey) {
+            throw new Error('Datadog Application Key (DD-APPLICATION-KEY) não configurada.');
+          }
+
+          const v1Url = `${apiBaseUrl}/api/v1/validate`;
+          const v1Res = await httpGetWithTlsOption(v1Url, {
+            headers: {
+              'DD-API-KEY': apiKey,
+              Accept: 'application/json',
+            },
+            timeoutMs: 10000,
+          });
+
+          if (!v1Res.ok) {
+            const snippet = v1Res.body.slice(0, 250);
+            ok = false;
+            message = `Falha ao validar DD-API-KEY (HTTP ${v1Res.status} em ${v1Url}) — verifique o Site (${site}) e a API Key.${snippet ? ` ${snippet}` : ''}`;
+          } else {
+            const v2Url = `${apiBaseUrl}/api/v2/current_user`;
+            const v2Res = await httpGetWithTlsOption(v2Url, {
+              headers: {
+                'DD-API-KEY': apiKey,
+                'DD-APPLICATION-KEY': appKey,
+                Accept: 'application/json',
+              },
+              timeoutMs: 10000,
+            });
+
+            if (v2Res.ok) {
+              ok = true;
+              message = `Datadog autenticado em api.${site} via API Key + Application Key${extractUserInfo(v2Res.body)}`;
+            } else if (isScopedPermissionError(v2Res.status, v2Res.body)) {
+              ok = true;
+              message = `Datadog autenticado em api.${site} via API Key + Application Key (chaves válidas com escopos restritos)`;
+            } else {
+              const snippet = v2Res.body.slice(0, 250);
+              ok = false;
+              message = `DD-API-KEY válida, porém DD-APPLICATION-KEY falhou (HTTP ${v2Res.status} em ${v2Url})${snippet ? `: ${snippet}` : ''}`;
+            }
+          }
+        } else {
+          const accessToken = (env.DD_ACCESS_TOKEN || '').trim();
+          if (!accessToken) {
+            throw new Error('Datadog Access Token (PAT) não configurado.');
+          }
+
+          const v2Url = `${apiBaseUrl}/api/v2/current_user`;
+          const res = await httpGetWithTlsOption(v2Url, {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              Accept: 'application/json',
+            },
+            timeoutMs: 10000,
+          });
+
+          if (res.ok) {
+            ok = true;
+            message = `Datadog autenticado em api.${site} via Access Token${extractUserInfo(res.body)}`;
+          } else if (isScopedPermissionError(res.status, res.body)) {
+            ok = true;
+            message = `Datadog autenticado em api.${site} via Access Token (token válido com escopos restritos)`;
+          } else {
+            const snippet = res.body.slice(0, 250);
+            ok = false;
+            message =
+              res.status === 401 || res.status === 403
+                ? `HTTP ${res.status} em ${v2Url} — verifique se o Site (${site}) corresponde à região da conta e se o Access Token está ativo.${snippet ? ` (${snippet})` : ''}`
+                : `HTTP ${res.status} em ${v2Url}${snippet ? `: ${snippet}` : ''}`;
+          }
+        }
+      } else if (cred.type === CredentialType.GRAFANA) {
+        const baseUrl = normalizeGrafanaBaseUrl(String(cred.metadata?.baseUrl || ''));
+        const allowInsecureTls = String(cred.metadata?.allowInsecureTls || '') === 'true';
+        const token = (env.GRAFANA_TOKEN || '').trim();
+        if (!baseUrl) {
+          throw new Error('URL do Grafana não configurada.');
+        }
+        if (!token) {
+          throw new Error('Service Account Token do Grafana não configurado.');
+        }
+
+        const headers = {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        };
+        const orgUrl = `${baseUrl}/api/org`;
+        const orgRes = await httpGetWithTlsOption(orgUrl, {
+          headers,
+          allowInsecureTls,
+          timeoutMs: 10000,
+        });
+
+        if (orgRes.ok) {
+          let orgDetail = '';
+          try {
+            const parsed = JSON.parse(orgRes.body) as { id?: number; name?: string };
+            if (parsed?.name) {
+              orgDetail = ` (org: "${parsed.name}"${parsed.id ? ` #${parsed.id}` : ''})`;
+            }
+          } catch {
+            // Mantém mensagem padrão caso o retorno não seja JSON
+          }
+          ok = true;
+          message = `Grafana autenticado em ${baseUrl}${orgDetail}${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+        } else if (orgRes.status === 403) {
+          // Fallback para Service Accounts com RBAC restrito sem orgs:read
+          const searchUrl = `${baseUrl}/api/search?limit=1`;
+          const searchRes = await httpGetWithTlsOption(searchUrl, {
+            headers,
+            allowInsecureTls,
+            timeoutMs: 10000,
+          });
+          if (searchRes.ok) {
+            ok = true;
+            message = `Grafana autenticado em ${baseUrl} (Service Account com permissões restritas)${allowInsecureTls ? ' (SSL autoassinado permitido)' : ''}`;
+          } else {
+            const snippet = orgRes.body.slice(0, 250);
+            ok = false;
+            message = `HTTP ${orgRes.status} em ${orgUrl} — Service Account sem permissão ou token inválido.${snippet ? ` (${snippet})` : ''}`;
+          }
+        } else {
+          const snippet = orgRes.body.slice(0, 250);
+          ok = false;
+          message =
+            orgRes.status === 401
+              ? `HTTP 401 em ${orgUrl} — Service Account Token inválido, revogado ou expirado.${snippet ? ` (${snippet})` : ''}`
+              : `HTTP ${orgRes.status} em ${orgUrl}${snippet ? `: ${snippet}` : ''}`;
+        }
       } else {
         ok = true;
         message = 'Variáveis de ambiente validadas com sucesso.';
@@ -458,6 +667,41 @@ export class CredentialsService {
         if (secrets.apiToken) env.PORTAINER_API_TOKEN = String(secrets.apiToken).trim();
         if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
           env.PORTAINER_INSECURE_TLS = 'true';
+        }
+      } else if (cred.type === CredentialType.N8N) {
+        const baseUrl = normalizeN8nBaseUrl(String(cred.metadata?.baseUrl || ''));
+        if (baseUrl) {
+          env.N8N_URL = baseUrl;
+        }
+        if (secrets.apiKey) env.N8N_API_KEY = String(secrets.apiKey).trim();
+        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+          env.N8N_INSECURE_TLS = 'true';
+        }
+      } else if (cred.type === CredentialType.DATADOG) {
+        const site = normalizeDatadogSite(String(cred.metadata?.site || ''));
+        const authMode =
+          String(cred.metadata?.authMode || 'pat') === 'legacy_keys' ? 'legacy_keys' : 'pat';
+        if (site) {
+          env.DD_SITE = site;
+          env.DD_API_URL = `https://api.${site}`;
+        }
+        env.DD_AUTH_MODE = authMode;
+        if (authMode === 'legacy_keys') {
+          if (secrets.apiKey) env.DD_API_KEY = String(secrets.apiKey).trim();
+          if (secrets.appKey) env.DD_APP_KEY = String(secrets.appKey).trim();
+        } else {
+          if (secrets.accessToken) env.DD_ACCESS_TOKEN = String(secrets.accessToken).trim();
+        }
+      } else if (cred.type === CredentialType.GRAFANA) {
+        const baseUrl = normalizeGrafanaBaseUrl(String(cred.metadata?.baseUrl || ''));
+        if (baseUrl) {
+          env.GRAFANA_URL = baseUrl;
+        }
+        if (secrets.serviceAccountToken) {
+          env.GRAFANA_TOKEN = String(secrets.serviceAccountToken).trim();
+        }
+        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+          env.GRAFANA_INSECURE_TLS = 'true';
         }
       } else if (cred.type === CredentialType.CUSTOM_ENV) {
         const lines = String(secrets.envText || '').split(/\r?\n/);

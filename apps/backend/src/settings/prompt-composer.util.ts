@@ -1,4 +1,9 @@
 import {
+  normalizeDatadogSite,
+  normalizeGrafanaBaseUrl,
+  normalizeN8nBaseUrl,
+} from '../credentials/credential-schemas';
+import {
   CodeRepository,
   Credential,
   CredentialType,
@@ -104,6 +109,39 @@ export function buildCredentialsPromptContext(credentials: Credential[]): string
       lines.push(`- **${cred.name}** (tipo: PORTAINER, slug: \`${cred.slug}\`${baseUrl})`);
       lines.push(
         `  - Variáveis \`PORTAINER_URL\` e \`PORTAINER_API_TOKEN\` já configuradas. Para consultar a Portainer API use \`${curlCmd} -H "X-API-Key: $PORTAINER_API_TOKEN" "$PORTAINER_URL/api/..."\` (ex.: \`/api/endpoints\`, \`/api/stacks\`).`,
+      );
+    } else if (cred.type === CredentialType.N8N) {
+      const normalizedUrl = normalizeN8nBaseUrl(String(cred.metadata?.baseUrl || ''));
+      const baseUrl = normalizedUrl ? `, url: \`${normalizedUrl}\`` : '';
+      const insecure = String(cred.metadata?.allowInsecureTls || '') === 'true';
+      const curlCmd = insecure ? 'curl -fsSL -k' : 'curl -fsSL';
+      lines.push(`- **${cred.name}** (tipo: N8N, slug: \`${cred.slug}\`${baseUrl})`);
+      lines.push(
+        `  - Variáveis \`N8N_URL\` e \`N8N_API_KEY\` já configuradas. Para consultar ou interagir com a API do n8n use \`${curlCmd} -H "X-N8N-API-KEY: $N8N_API_KEY" "$N8N_URL/api/v1/..."\` (ex.: \`/api/v1/workflows\`, \`/api/v1/executions\`).`,
+      );
+    } else if (cred.type === CredentialType.DATADOG) {
+      const site = normalizeDatadogSite(String(cred.metadata?.site || ''));
+      const siteInfo = site ? `, site: \`${site}\`` : '';
+      const authMode =
+        String(cred.metadata?.authMode || 'pat') === 'legacy_keys' ? 'legacy_keys' : 'pat';
+      lines.push(`- **${cred.name}** (tipo: DATADOG, slug: \`${cred.slug}\`${siteInfo})`);
+      if (authMode === 'legacy_keys') {
+        lines.push(
+          '  - Variáveis `DD_SITE`, `DD_API_URL`, `DD_API_KEY` e `DD_APP_KEY` já configuradas. Para consultar qualquer API do Datadog (RUM, Logs, APM, Monitors, Métricas, etc.) use `curl -fsSL -H "DD-API-KEY: $DD_API_KEY" -H "DD-APPLICATION-KEY: $DD_APP_KEY" "$DD_API_URL/api/..."` (ex.: `/api/v2/rum/applications`, `/api/v2/rum/events/search`, `/api/v2/logs/events/search`).',
+        );
+      } else {
+        lines.push(
+          '  - Variáveis `DD_SITE`, `DD_API_URL` e `DD_ACCESS_TOKEN` já configuradas. Para consultar qualquer API do Datadog (RUM, Logs, APM, Monitors, Métricas, etc.) use `curl -fsSL -H "Authorization: Bearer $DD_ACCESS_TOKEN" "$DD_API_URL/api/..."` (ex.: `/api/v2/rum/applications`, `/api/v2/rum/events/search`, `/api/v2/logs/events/search`).',
+        );
+      }
+    } else if (cred.type === CredentialType.GRAFANA) {
+      const normalizedUrl = normalizeGrafanaBaseUrl(String(cred.metadata?.baseUrl || ''));
+      const baseUrl = normalizedUrl ? `, url: \`${normalizedUrl}\`` : '';
+      const insecure = String(cred.metadata?.allowInsecureTls || '') === 'true';
+      const curlCmd = insecure ? 'curl -fsSL -k' : 'curl -fsSL';
+      lines.push(`- **${cred.name}** (tipo: GRAFANA, slug: \`${cred.slug}\`${baseUrl})`);
+      lines.push(
+        `  - Variáveis \`GRAFANA_URL\` e \`GRAFANA_TOKEN\` já configuradas. Para consultar dashboards, alertas ou executar queries nos Data Sources conectados (Prometheus, Loki, SQL, etc.) use \`${curlCmd} -H "Authorization: Bearer $GRAFANA_TOKEN" "$GRAFANA_URL/api/..."\` (ex.: \`/api/datasources\`, \`/api/ds/query\`, \`/api/alertmanager/grafana/api/v2/alerts\`, \`/api/search\`).`,
       );
     } else {
       lines.push(`- **${cred.name}** (tipo: ${cred.type}, slug: \`${cred.slug}\`)`);

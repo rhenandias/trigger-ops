@@ -71,10 +71,22 @@ import { usePersistedListFilters } from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
+  type CredentialFieldSchema,
   type CredentialItem,
   type CredentialType,
   type CredentialTypeSchema,
 } from '@/lib/api'
+
+function isFieldVisible(
+  field: CredentialFieldSchema,
+  allFields: CredentialFieldSchema[],
+  values: Record<string, string>,
+): boolean {
+  if (!field.visibleWhen) return true
+  const parentField = allFields.find((f) => f.name === field.visibleWhen!.field)
+  const parentVal = values[field.visibleWhen.field] ?? parentField?.defaultValue ?? ''
+  return parentVal === field.visibleWhen.equals
+}
 
 function slugify(text: string): string {
   return text
@@ -263,10 +275,11 @@ export function CredentialsPage() {
     const secrets: Record<string, unknown> = {}
 
     for (const field of activeSchema.fields) {
+      const visible = isFieldVisible(field, activeSchema.fields, formFields)
       const val = formFields[field.name] ?? field.defaultValue ?? ''
       if (field.isSecret) {
-        if (val.trim() !== '') secrets[field.name] = val
-      } else {
+        if (visible && val.trim() !== '') secrets[field.name] = val
+      } else if (visible) {
         metadata[field.name] = val
       }
     }
@@ -671,8 +684,10 @@ export function CredentialsPage() {
                     </div>
                   </div>
 
-                  {activeSchema?.fields.map((field) => {
-                    const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
+                  {activeSchema?.fields
+                    .filter((field) => isFieldVisible(field, activeSchema.fields, formFields))
+                    .map((field) => {
+                      const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
                     return (
                       <div key={field.name} className="space-y-1.5">
                         <Label htmlFor={`field-${field.name}`}>
@@ -835,8 +850,10 @@ export function CredentialsPage() {
                 </div>
               </div>
 
-              {activeSchema?.fields.map((field) => {
-                const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
+              {activeSchema?.fields
+                .filter((field) => isFieldVisible(field, activeSchema.fields, formFields))
+                .map((field) => {
+                  const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
                 return (
                   <div key={field.name} className="space-y-1.5">
                     <Label htmlFor={`field-${field.name}`}>{field.label}</Label>

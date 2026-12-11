@@ -14,6 +14,9 @@ export enum CredentialType {
   GITHUB_CLI = 'GITHUB_CLI',
   UPTIME_KUMA = 'UPTIME_KUMA',
   PORTAINER = 'PORTAINER',
+  N8N = 'N8N',
+  DATADOG = 'DATADOG',
+  GRAFANA = 'GRAFANA',
   CUSTOM_ENV = 'CUSTOM_ENV',
 }
 

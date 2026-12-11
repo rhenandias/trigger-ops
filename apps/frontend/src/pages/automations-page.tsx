@@ -111,6 +111,9 @@ const CREDENTIAL_CATEGORY_LABELS: Record<CredentialType, string> = {
   GITHUB_CLI: "GitHub CLI",
   UPTIME_KUMA: "Uptime Kuma",
   PORTAINER: "Portainer",
+  N8N: "n8n",
+  DATADOG: "Datadog",
+  GRAFANA: "Grafana",
   CUSTOM_ENV: "Variáveis Customizadas (ENV)",
 };
 
@@ -475,6 +478,9 @@ export function AutomationsPage() {
       "AWS_CLI",
       "SUPABASE_CLI",
       "PORTAINER",
+      "N8N",
+      "DATADOG",
+      "GRAFANA",
       "UPTIME_KUMA",
       "CUSTOM_ENV",
     ];

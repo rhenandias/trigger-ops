@@ -22,7 +22,7 @@ Projetada para subir com um único `docker compose up -d`, sem acoplamento com d
   - **Webhooks (`/api/webhooks/:slug`):** endpoints dedicados com autenticação por segredo (`X-Webhook-Secret`, `Bearer`, query param ou assinatura HMAC `X-Hub-Signature-256`) e filtros JSON determinísticos para descartar eventos irrelevantes sem consumir tokens.
 - **Cofre de Credenciais (`/credentials`):**
   - Criptografia em repouso (**AES-256-GCM**) no PostgreSQL e injeção efêmera apenas durante a execução (`/tmp/runs/<id>`), com limpeza imediata ao término e mascaramento automático (`[REDACTED]`) nos logs.
-  - Conectores nativos com teste de conectividade: **SSH** (geração automática de `ssh_config`), **AWS CLI**, **Supabase CLI**, **GitHub CLI**, **Uptime Kuma**, **Portainer API** e **Variáveis Customizadas (`CUSTOM_ENV`)**.
+  - Conectores nativos com teste de conectividade: **SSH** (geração automática de `ssh_config`), **AWS CLI**, **Supabase CLI**, **GitHub CLI**, **Uptime Kuma**, **Portainer API**, **n8n API**, **Datadog API**, **Grafana API** e **Variáveis Customizadas (`CUSTOM_ENV`)**.
 - **Repositórios de Código (`/repositories`):**
   - Integração via **GitHub App** para descoberta, clonagem e sincronização de repositórios privados ou públicos.
   - Vínculo granular por automação com controle de permissão (`READ_ONLY` ou `READ_WRITE`) em worktrees/diretórios isolados.
