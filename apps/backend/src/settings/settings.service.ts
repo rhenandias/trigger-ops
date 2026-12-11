@@ -22,8 +22,38 @@ export const BRANDING_CONFIG_SETTING_KEY = 'branding.config';
 const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB por imagem
 const DATA_URL_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i;
 
+export const ALLOWED_COLOR_THEMES = new Set<string>([
+  'neutral',
+  'zinc',
+  'slate',
+  'stone',
+  'gray',
+  'mauve',
+  'olive',
+  'mist',
+  'taupe',
+  'red',
+  'rose',
+  'pink',
+  'fuchsia',
+  'purple',
+  'violet',
+  'indigo',
+  'blue',
+  'sky',
+  'cyan',
+  'teal',
+  'emerald',
+  'green',
+  'lime',
+  'yellow',
+  'amber',
+  'orange',
+]);
+
 export interface BrandingConfig {
   showLoginLogo: boolean;
+  colorTheme: string;
   loginLogoDataUrl: string | null;
   menuExpandedLogoDataUrl: string | null;
   menuCollapsedLogoDataUrl: string | null;
@@ -32,6 +62,7 @@ export interface BrandingConfig {
 
 interface StoredBrandingPayload {
   showLoginLogo?: boolean;
+  colorTheme?: string;
   loginLogoDataUrl?: string | null;
   menuExpandedLogoDataUrl?: string | null;
   menuCollapsedLogoDataUrl?: string | null;
@@ -107,6 +138,16 @@ export class SettingsService {
     return `data:image/${match[1].toLowerCase()};base64,${base64Data}`;
   }
 
+  private validateColorTheme(value: string | null | undefined): string {
+    if (value === null || value === undefined) return 'neutral';
+    const cleaned = value.trim().toLowerCase();
+    if (!cleaned) return 'neutral';
+    if (!ALLOWED_COLOR_THEMES.has(cleaned)) {
+      throw new BadRequestException(`Tema de cores inválido: "${value}".`);
+    }
+    return cleaned;
+  }
+
   async getBrandingConfig(): Promise<BrandingConfig> {
     const record = await this.settingsRepo.findOne({
       where: { key: BRANDING_CONFIG_SETTING_KEY },
@@ -115,6 +156,7 @@ export class SettingsService {
     if (!record?.value) {
       return {
         showLoginLogo: true,
+        colorTheme: 'neutral',
         loginLogoDataUrl: null,
         menuExpandedLogoDataUrl: null,
         menuCollapsedLogoDataUrl: null,
@@ -124,8 +166,13 @@ export class SettingsService {
 
     try {
       const parsed = JSON.parse(record.value) as StoredBrandingPayload;
+      const resolvedTheme =
+        parsed.colorTheme && ALLOWED_COLOR_THEMES.has(parsed.colorTheme)
+          ? parsed.colorTheme
+          : 'neutral';
       return {
         showLoginLogo: parsed.showLoginLogo !== false,
+        colorTheme: resolvedTheme,
         loginLogoDataUrl: parsed.loginLogoDataUrl ?? null,
         menuExpandedLogoDataUrl: parsed.menuExpandedLogoDataUrl ?? null,
         menuCollapsedLogoDataUrl: parsed.menuCollapsedLogoDataUrl ?? null,
@@ -134,6 +181,7 @@ export class SettingsService {
     } catch {
       return {
         showLoginLogo: true,
+        colorTheme: 'neutral',
         loginLogoDataUrl: null,
         menuExpandedLogoDataUrl: null,
         menuCollapsedLogoDataUrl: null,
@@ -144,6 +192,7 @@ export class SettingsService {
 
   async updateBrandingConfig(input: {
     showLoginLogo?: boolean;
+    colorTheme?: string | null;
     loginLogoDataUrl?: string | null;
     menuExpandedLogoDataUrl?: string | null;
     menuCollapsedLogoDataUrl?: string | null;
@@ -152,6 +201,10 @@ export class SettingsService {
 
     const nextShowLoginLogo =
       input.showLoginLogo !== undefined ? Boolean(input.showLoginLogo) : current.showLoginLogo;
+    const nextColorTheme =
+      input.colorTheme !== undefined
+        ? this.validateColorTheme(input.colorTheme)
+        : current.colorTheme;
     const nextLoginLogo =
       input.loginLogoDataUrl !== undefined
         ? this.validateLogoDataUrl(input.loginLogoDataUrl, 'Logo da tela de login')
@@ -167,6 +220,7 @@ export class SettingsService {
 
     const isDefault =
       nextShowLoginLogo === true &&
+      nextColorTheme === 'neutral' &&
       !nextLoginLogo &&
       !nextMenuExpandedLogo &&
       !nextMenuCollapsedLogo;
@@ -178,6 +232,7 @@ export class SettingsService {
 
     const payload: StoredBrandingPayload = {
       showLoginLogo: nextShowLoginLogo,
+      colorTheme: nextColorTheme,
       loginLogoDataUrl: nextLoginLogo,
       menuExpandedLogoDataUrl: nextMenuExpandedLogo,
       menuCollapsedLogoDataUrl: nextMenuCollapsedLogo,

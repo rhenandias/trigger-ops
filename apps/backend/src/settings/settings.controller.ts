@@ -18,6 +18,10 @@ class UpdateBrandingDto {
 
   @IsOptional()
   @IsString()
+  colorTheme?: string | null;
+
+  @IsOptional()
+  @IsString()
   loginLogoDataUrl?: string | null;
 
   @IsOptional()

@@ -438,6 +438,7 @@ export interface PromptPreviewResult {
 
 export interface BrandingConfig {
   showLoginLogo: boolean
+  colorTheme?: string
   loginLogoDataUrl: string | null
   menuExpandedLogoDataUrl: string | null
   menuCollapsedLogoDataUrl: string | null
@@ -754,6 +755,7 @@ export const api = {
   },
   updateBranding: (payload: {
     showLoginLogo?: boolean
+    colorTheme?: string | null
     loginLogoDataUrl?: string | null
     menuExpandedLogoDataUrl?: string | null
     menuCollapsedLogoDataUrl?: string | null
