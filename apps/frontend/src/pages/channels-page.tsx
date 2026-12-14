@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  LayoutGrid,
   Loader2,
   MessageSquare,
   Plus,
@@ -7,6 +8,8 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
+import { ChannelCatalogDialog } from "@/components/channel-catalog-dialog";
+import { ChannelIntegrationIcon } from "@/lib/channel-catalog";
 import {
   DataListToolbar,
   type FilterFieldDefinition,
@@ -91,6 +94,15 @@ function slugify(text: string): string {
     .slice(0, 100);
 }
 
+function renderChannelTypeBadge(type: NotificationChannelType) {
+  return (
+    <div className="inline-flex items-center gap-2">
+      <ChannelIntegrationIcon type={type} className="size-5 shrink-0" />
+      <Badge variant="outline">{CHANNEL_TYPE_LABELS[type] || type}</Badge>
+    </div>
+  );
+}
+
 function renderChannelIcon() {
   return (
     <MessageSquare className="size-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
@@ -108,6 +120,10 @@ export function ChannelsPage() {
   const [pageError, setPageError] = useState<string | null>(null);
   const { search, setSearch, filterValues, setFilterValues } =
     usePersistedListFilters("channels");
+
+  // Modal do catálogo de canais
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogFromForm, setCatalogFromForm] = useState(false);
 
   // Modal criar/editar + teste
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -260,6 +276,36 @@ export function ChannelsPage() {
     setFormFields(buildDefaultFields("MS_TEAMS"));
     setModalMsg(null);
     setTestResult(null);
+    setCatalogFromForm(false);
+    setCatalogOpen(true);
+  };
+
+  const openCatalogFromForm = () => {
+    setDialogOpen(false);
+    setCatalogFromForm(true);
+    setCatalogOpen(true);
+  };
+
+  const handleSelectChannelFromCatalog = (type: NotificationChannelType) => {
+    setCatalogOpen(false);
+    setEditing(null);
+    setModalTab("config");
+    if (catalogFromForm) {
+      if (type !== formType) {
+        setFormType(type);
+        setFormFields(buildDefaultFields(type));
+      }
+    } else {
+      setFormType(type);
+      setFormName("");
+      setFormSlug("");
+      setSlugTouched(false);
+      setFormEnabled(true);
+      setFormFields(buildDefaultFields(type));
+    }
+    setModalMsg(null);
+    setTestResult(null);
+    setCatalogFromForm(false);
     setDialogOpen(true);
   };
 
@@ -693,11 +739,7 @@ export function ChannelsPage() {
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {item.slug}
                       </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {CHANNEL_TYPE_LABELS[item.type] || item.type}
-                        </Badge>
-                      </TableCell>
+                      <TableCell>{renderChannelTypeBadge(item.type)}</TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         {canEdit ? (
                           <Switch
@@ -823,11 +865,7 @@ export function ChannelsPage() {
                 </CardDescription>
               </CardHeader>
 
-              <CardContent>
-                <Badge variant="outline">
-                  {CHANNEL_TYPE_LABELS[item.type] || item.type}
-                </Badge>
-              </CardContent>
+              <CardContent>{renderChannelTypeBadge(item.type)}</CardContent>
 
               <CardFooter
                 className="flex items-center justify-between gap-2 border-t pt-4"
@@ -889,13 +927,32 @@ export function ChannelsPage() {
         </div>
       )}
 
+      {/* Modal Catálogo de Canais */}
+      <ChannelCatalogDialog
+        open={catalogOpen}
+        onOpenChange={(nextOpen) => {
+          setCatalogOpen(nextOpen);
+          if (!nextOpen && catalogFromForm) {
+            setCatalogFromForm(false);
+            setDialogOpen(true);
+          }
+        }}
+        schemas={schemas}
+        selectedType={catalogFromForm ? formType : null}
+        onSelectType={handleSelectChannelFromCatalog}
+      />
+
       {/* Modal Criar / Configurar / Testar Canal */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <div className="flex items-center justify-between gap-2 pr-6">
-              <div className="flex items-center gap-2">
-                {renderChannelIcon()}
+              <div className="flex items-center gap-2.5">
+                <ChannelIntegrationIcon
+                  type={editing ? editing.type : formType}
+                  className="size-4"
+                  wrapperClassName="size-8 rounded-lg"
+                />
                 <DialogTitle>
                   {editing ? editing.name : "Novo Canal de Notificação"}
                 </DialogTitle>
@@ -1037,7 +1094,19 @@ export function ChannelsPage() {
           ) : (
             <form onSubmit={handleSave} className="space-y-4">
               <div className="space-y-1.5">
-                <Label>Tipo de canal</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Tipo de canal</Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-auto px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={openCatalogFromForm}
+                  >
+                    <LayoutGrid className="mr-1.5 size-3.5" aria-hidden="true" />
+                    Ver todos os canais
+                  </Button>
+                </div>
                 <Select
                   value={formType}
                   onValueChange={(val) => {
