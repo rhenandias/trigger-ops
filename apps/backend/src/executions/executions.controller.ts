@@ -18,7 +18,13 @@ export class ExecutionsController {
 
   @Get()
   @ApiQuery({ name: 'automationId', required: false })
-  @ApiQuery({ name: 'status', enum: ExecutionStatus, required: false })
+  @ApiQuery({
+    name: 'status',
+    enum: ExecutionStatus,
+    isArray: true,
+    required: false,
+    description: 'Um ou mais status separados por vírgula ou repetidos na query string',
+  })
   @ApiQuery({ name: 'triggerType', enum: TriggerType, required: false })
   @ApiQuery({ name: 'hasArtifacts', enum: ['true', 'false'], required: false })
   @ApiQuery({ name: 'search', required: false })
@@ -26,15 +32,21 @@ export class ExecutionsController {
   @ApiOperation({ summary: 'Lista o histórico de execuções' })
   list(
     @Query('automationId') automationId?: string,
-    @Query('status') status?: ExecutionStatus,
+    @Query('status') status?: string | string[],
     @Query('triggerType') triggerType?: TriggerType,
     @Query('hasArtifacts') hasArtifacts?: string,
     @Query('search') search?: string,
     @Query('limit') limit?: string,
   ) {
+    const validStatuses = new Set<string>(Object.values(ExecutionStatus));
+    const parsedStatuses = (Array.isArray(status) ? status : status ? [status] : [])
+      .flatMap((item) => item.split(','))
+      .map((item) => item.trim())
+      .filter((item): item is ExecutionStatus => validStatuses.has(item));
+
     return this.executionsService.list({
       automationId,
-      status,
+      status: parsedStatuses.length > 0 ? parsedStatuses : undefined,
       triggerType,
       hasArtifacts:
         hasArtifacts === 'true' ? true : hasArtifacts === 'false' ? false : undefined,
