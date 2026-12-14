@@ -33,7 +33,7 @@ export class ExecutionsService {
 
   async list(filters?: {
     automationId?: string;
-    status?: ExecutionStatus;
+    status?: ExecutionStatus | ExecutionStatus[];
     triggerType?: TriggerType;
     hasArtifacts?: boolean;
     search?: string;
@@ -49,7 +49,12 @@ export class ExecutionsService {
       qb.andWhere('exec.automationId = :automationId', { automationId: filters.automationId });
     }
     if (filters?.status) {
-      qb.andWhere('exec.status = :status', { status: filters.status });
+      const statuses = Array.isArray(filters.status) ? filters.status : [filters.status];
+      if (statuses.length === 1) {
+        qb.andWhere('exec.status = :status', { status: statuses[0] });
+      } else if (statuses.length > 1) {
+        qb.andWhere('exec.status IN (:...statuses)', { statuses });
+      }
     }
     if (filters?.triggerType) {
       qb.andWhere('exec.triggerType = :triggerType', { triggerType: filters.triggerType });

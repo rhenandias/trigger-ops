@@ -702,7 +702,7 @@ export const api = {
       | ExecutionStatus
       | {
           automationId?: string
-          status?: ExecutionStatus
+          status?: ExecutionStatus | ExecutionStatus[]
           triggerType?: string
           hasArtifacts?: 'true' | 'false'
           search?: string
@@ -715,7 +715,14 @@ export const api = {
     }
     const params = new URLSearchParams()
     if (filters.automationId) params.set('automationId', filters.automationId)
-    if (filters.status) params.set('status', filters.status)
+    if (filters.status) {
+      const statusList = Array.isArray(filters.status)
+        ? filters.status.filter(Boolean)
+        : [filters.status]
+      if (statusList.length > 0) {
+        params.set('status', statusList.join(','))
+      }
+    }
     if (filters.triggerType) params.set('triggerType', filters.triggerType)
     if (filters.hasArtifacts) params.set('hasArtifacts', filters.hasArtifacts)
     if (filters.search?.trim()) params.set('search', filters.search.trim())
