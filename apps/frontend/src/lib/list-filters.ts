@@ -8,6 +8,20 @@ export interface FilterFieldDefinition {
   label: string
   allLabel: string
   options: FilterOption[]
+  multiple?: boolean
+  placeholder?: string
+}
+
+export function parseMultiFilterValue(value?: string): string[] {
+  if (!value || value === 'ALL') return []
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+export function serializeMultiFilterValue(values: string[]): string {
+  return Array.from(new Set(values.map((v) => v.trim()).filter(Boolean))).join(',')
 }
 
 export function normalizeSearchText(value: string): string {

@@ -97,7 +97,10 @@ export function useListStateStore() {
   return useContext(ListStateContext)
 }
 
-export function usePersistedListFilters(listKey: string) {
+export function usePersistedListFilters(
+  listKey: string,
+  defaultFilterValues?: Record<string, string>,
+) {
   const ctx = useContext(ListStateContext)
   const location = useLocation()
   const locState = (location.state as RestoredNavigationState | null) ?? null
@@ -116,7 +119,10 @@ export function usePersistedListFilters(listKey: string) {
         filterValues: { ...saved.filterValues },
       }
     }
-    return { search: '', filterValues: {} }
+    return {
+      search: '',
+      filterValues: { ...(defaultFilterValues ?? {}) },
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listKey])
 

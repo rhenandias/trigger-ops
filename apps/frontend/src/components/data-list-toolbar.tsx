@@ -2,6 +2,18 @@ import { useId, useMemo, useState } from 'react'
 import { Filter, Search, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+  useComboboxAnchor,
+} from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -19,7 +31,12 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import type { FilterFieldDefinition } from '@/lib/list-filters'
+import {
+  parseMultiFilterValue,
+  serializeMultiFilterValue,
+  type FilterFieldDefinition,
+  type FilterOption,
+} from '@/lib/list-filters'
 import { cn } from '@/lib/utils'
 
 export type { FilterFieldDefinition, FilterOption } from '@/lib/list-filters'
@@ -67,6 +84,70 @@ export function SelectionCountBadge({
   )
 }
 
+function MultiSelectFilterField({
+  id,
+  field,
+  selectedValues,
+  onChange,
+}: {
+  id: string
+  field: FilterFieldDefinition
+  selectedValues: string[]
+  onChange: (nextValues: string[]) => void
+}) {
+  const anchor = useComboboxAnchor()
+  const selectedOptions = useMemo(
+    () =>
+      selectedValues
+        .map((val) => field.options.find((opt) => opt.value === val))
+        .filter((opt): opt is FilterOption => Boolean(opt)),
+    [field.options, selectedValues],
+  )
+
+  return (
+    <Combobox
+      multiple
+      autoHighlight
+      items={field.options}
+      value={selectedOptions}
+      isItemEqualToValue={(item, selected) => item.value === selected.value}
+      onValueChange={(next) => onChange(next.map((opt) => opt.value))}
+    >
+      <ComboboxChips ref={anchor} className="w-full">
+        <ComboboxValue>
+          {(values: FilterOption[]) => (
+            <>
+              {values.map((opt) => (
+                <ComboboxChip key={opt.value}>{opt.label}</ComboboxChip>
+              ))}
+              <ComboboxChipsInput
+                id={id}
+                placeholder={
+                  values.length === 0
+                    ? field.allLabel
+                    : values.length < field.options.length
+                      ? (field.placeholder ?? 'Adicionar...')
+                      : ''
+                }
+              />
+            </>
+          )}
+        </ComboboxValue>
+      </ComboboxChips>
+      <ComboboxContent anchor={anchor}>
+        <ComboboxEmpty>Nenhuma opção encontrada.</ComboboxEmpty>
+        <ComboboxList>
+          {(item: FilterOption) => (
+            <ComboboxItem key={item.value} value={item}>
+              {item.label}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  )
+}
+
 export function DataListToolbar({
   searchValue,
   onSearchChange,
@@ -90,15 +171,27 @@ export function DataListToolbar({
   const activeBadges = useMemo(() => {
     if (!showFilters) return []
     return filters.flatMap((field) => {
-      const val = filterValues[field.key]
-      if (!val || val === 'ALL') return []
-      const optionLabel = field.options.find((opt) => opt.value === val)?.label ?? val
-      return [
-        {
+      const rawVal = filterValues[field.key]
+      if (!rawVal || rawVal === 'ALL') return []
+      if (field.multiple) {
+        return parseMultiFilterValue(rawVal).map((val) => ({
+          id: `${field.key}:${val}`,
           key: field.key,
           fieldLabel: field.label,
           value: val,
+          optionLabel: field.options.find((opt) => opt.value === val)?.label ?? val,
+          multiple: true,
+        }))
+      }
+      const optionLabel = field.options.find((opt) => opt.value === rawVal)?.label ?? rawVal
+      return [
+        {
+          id: field.key,
+          key: field.key,
+          fieldLabel: field.label,
+          value: rawVal,
           optionLabel,
+          multiple: false,
         },
       ]
     })
@@ -107,7 +200,9 @@ export function DataListToolbar({
   const handleOpenSheet = () => {
     const initialDraft: Record<string, string> = {}
     for (const field of filters) {
-      initialDraft[field.key] = filterValues[field.key] || 'ALL'
+      initialDraft[field.key] = field.multiple
+        ? (filterValues[field.key] ?? '')
+        : (filterValues[field.key] || 'ALL')
     }
     setDraftValues(initialDraft)
     setSheetOpen(true)
@@ -118,7 +213,12 @@ export function DataListToolbar({
     const next: Record<string, string> = {}
     for (const field of filters) {
       const val = draftValues[field.key]
-      if (val && val !== 'ALL') {
+      if (field.multiple) {
+        const parsed = parseMultiFilterValue(val)
+        if (parsed.length > 0) {
+          next[field.key] = serializeMultiFilterValue(parsed)
+        }
+      } else if (val && val !== 'ALL') {
         next[field.key] = val
       }
     }
@@ -130,7 +230,7 @@ export function DataListToolbar({
     if (!onFilterValuesChange) return
     const clearedDraft: Record<string, string> = {}
     for (const field of filters) {
-      clearedDraft[field.key] = 'ALL'
+      clearedDraft[field.key] = field.multiple ? '' : 'ALL'
     }
     setDraftValues(clearedDraft)
     onFilterValuesChange({})
@@ -141,10 +241,19 @@ export function DataListToolbar({
     setSheetOpen(false)
   }
 
-  const handleRemoveBadge = (key: string) => {
+  const handleRemoveBadge = (key: string, valueToRemove?: string, isMultiple?: boolean) => {
     if (!onFilterValuesChange) return
     const next = { ...filterValues }
-    delete next[key]
+    if (isMultiple && valueToRemove) {
+      const remaining = parseMultiFilterValue(next[key]).filter((v) => v !== valueToRemove)
+      if (remaining.length > 0) {
+        next[key] = serializeMultiFilterValue(remaining)
+      } else {
+        delete next[key]
+      }
+    } else {
+      delete next[key]
+    }
     onFilterValuesChange(next)
   }
 
@@ -188,13 +297,13 @@ export function DataListToolbar({
 
             {activeBadges.map((badge) => (
               <Badge
-                key={badge.key}
+                key={badge.id}
                 variant="outline"
                 className="h-7 gap-1.5 bg-background px-2.5 text-xs font-normal"
               >
                 <button
                   type="button"
-                  onClick={() => handleRemoveBadge(badge.key)}
+                  onClick={() => handleRemoveBadge(badge.key, badge.value, badge.multiple)}
                   aria-label={`Remover filtro ${badge.fieldLabel}: ${badge.optionLabel}`}
                   className="-ml-1 inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -254,13 +363,34 @@ export function DataListToolbar({
 
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
               {filters.map((field) => {
+                const fieldId = `filter-${idPrefix}-${field.key}`
+
+                if (field.multiple) {
+                  const selectedValues = parseMultiFilterValue(draftValues[field.key])
+                  return (
+                    <div key={field.key} className="space-y-1.5">
+                      <Label htmlFor={fieldId}>{field.label}</Label>
+                      <MultiSelectFilterField
+                        id={fieldId}
+                        field={field}
+                        selectedValues={selectedValues}
+                        onChange={(nextValues) =>
+                          setDraftValues((prev) => ({
+                            ...prev,
+                            [field.key]: serializeMultiFilterValue(nextValues),
+                          }))
+                        }
+                      />
+                    </div>
+                  )
+                }
+
                 const currentVal = draftValues[field.key] || 'ALL'
                 const selectedLabel =
                   currentVal === 'ALL'
                     ? field.allLabel
                     : (field.options.find((opt) => opt.value === currentVal)?.label ??
                       currentVal)
-                const fieldId = `filter-${idPrefix}-${field.key}`
 
                 return (
                   <div key={field.key} className="space-y-1.5">

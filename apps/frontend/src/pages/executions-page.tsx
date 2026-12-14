@@ -15,7 +15,11 @@ import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
-import { hasActiveFilters } from '@/lib/list-filters'
+import {
+  hasActiveFilters,
+  parseMultiFilterValue,
+  serializeMultiFilterValue,
+} from '@/lib/list-filters'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -99,6 +103,11 @@ export function renderStatusBadge(status: ExecutionStatus) {
   }
 }
 
+const DEFAULT_EXECUTION_STATUSES: ExecutionStatus[] = ['SUCCESS', 'ALERT', 'FAILED']
+const DEFAULT_EXECUTION_FILTERS: Record<string, string> = {
+  status: serializeMultiFilterValue(DEFAULT_EXECUTION_STATUSES),
+}
+
 export function ExecutionsPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -113,7 +122,7 @@ export function ExecutionsPage() {
     filterValues,
     setFilterValues,
     buildDetailNavState,
-  } = usePersistedListFilters('executions')
+  } = usePersistedListFilters('executions', DEFAULT_EXECUTION_FILTERS)
 
   const visibleIds = useMemo(() => items.map((item) => item.id), [items])
   const {
@@ -133,6 +142,8 @@ export function ExecutionsPage() {
         key: 'status',
         label: 'Status',
         allLabel: 'Todos os status',
+        multiple: true,
+        placeholder: 'Adicionar status...',
         options: [
           { value: 'SUCCESS', label: 'Sucesso' },
           { value: 'ALERT', label: 'Alerta' },
@@ -185,10 +196,11 @@ export function ExecutionsPage() {
           : filterValues.hasArtifacts === 'WITHOUT_ARTIFACTS'
             ? 'false'
             : undefined
+      const selectedStatuses = parseMultiFilterValue(filterValues.status) as ExecutionStatus[]
       const [execList, autoList] = await Promise.all([
         api.listExecutions({
           automationId: filterValues.automationId || undefined,
-          status: (filterValues.status as ExecutionStatus | undefined) || undefined,
+          status: selectedStatuses.length > 0 ? selectedStatuses : undefined,
           triggerType: filterValues.triggerType || undefined,
           hasArtifacts: hasArtifactsParam,
           search: search.trim() || undefined,
