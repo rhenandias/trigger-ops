@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   CheckCircle2,
   KeyRound,
+  LayoutGrid,
   Loader2,
   PlugZap,
   Plus,
@@ -9,6 +10,8 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { CredentialCatalogDialog } from '@/components/credential-catalog-dialog'
+import { CredentialIntegrationIcon } from '@/lib/credential-catalog'
 import {
   DataListToolbar,
   type FilterFieldDefinition,
@@ -98,6 +101,15 @@ function slugify(text: string): string {
     .slice(0, 100)
 }
 
+function renderCredentialTypeBadge(type: CredentialType) {
+  return (
+    <div className="inline-flex items-center gap-2">
+      <CredentialIntegrationIcon type={type} className="size-5 shrink-0" />
+      <Badge variant="outline">{type}</Badge>
+    </div>
+  )
+}
+
 function renderCredentialStatusBadge(item: CredentialItem) {
   if (item.lastTestStatus === 'OK') {
     return (
@@ -127,6 +139,10 @@ export function CredentialsPage() {
   const [pageError, setPageError] = useState<string | null>(null)
   const { search, setSearch, filterValues, setFilterValues } =
     usePersistedListFilters('credentials')
+
+  // Modal do catálogo de integrações
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [catalogFromForm, setCatalogFromForm] = useState(false)
 
   // Modal expandido (criação ou edição + teste)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -238,6 +254,35 @@ export function CredentialsPage() {
     setFormFields({})
     setModalMsg(null)
     setTestResult(null)
+    setCatalogFromForm(false)
+    setCatalogOpen(true)
+  }
+
+  const openCatalogFromForm = () => {
+    setDialogOpen(false)
+    setCatalogFromForm(true)
+    setCatalogOpen(true)
+  }
+
+  const handleSelectIntegrationFromCatalog = (type: CredentialType) => {
+    setCatalogOpen(false)
+    setEditing(null)
+    setModalTab('config')
+    if (catalogFromForm) {
+      if (type !== formType) {
+        setFormType(type)
+        setFormFields({})
+      }
+    } else {
+      setFormType(type)
+      setFormSlug('')
+      setSlugTouched(false)
+      setFormName('')
+      setFormFields({})
+    }
+    setModalMsg(null)
+    setTestResult(null)
+    setCatalogFromForm(false)
     setDialogOpen(true)
   }
 
@@ -465,9 +510,7 @@ export function CredentialsPage() {
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {item.slug}
                       </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{item.type}</Badge>
-                      </TableCell>
+                      <TableCell>{renderCredentialTypeBadge(item.type)}</TableCell>
                       <TableCell>{renderCredentialStatusBadge(item)}</TableCell>
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-1.5">
@@ -563,7 +606,7 @@ export function CredentialsPage() {
 
               <CardContent className="space-y-2">
                 <div className="flex flex-wrap gap-1.5">
-                  <Badge variant="outline">{item.type}</Badge>
+                  {renderCredentialTypeBadge(item.type)}
                 </div>
               </CardContent>
 
@@ -624,13 +667,34 @@ export function CredentialsPage() {
         </div>
       )}
 
+      {/* Modal Catálogo de Integrações */}
+      <CredentialCatalogDialog
+        open={catalogOpen}
+        onOpenChange={(nextOpen) => {
+          setCatalogOpen(nextOpen)
+          if (!nextOpen) {
+            if (catalogFromForm) {
+              setCatalogFromForm(false)
+              setDialogOpen(true)
+            }
+          }
+        }}
+        schemas={schemas}
+        selectedType={catalogFromForm ? formType : null}
+        onSelectType={handleSelectIntegrationFromCatalog}
+      />
+
       {/* Modal Expandido: Configurações e Teste de Conexão */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <div className="flex items-center justify-between gap-2 pr-6">
-              <div className="flex items-center gap-2">
-                <KeyRound className="size-5 text-amber-600 dark:text-amber-400" />
+              <div className="flex items-center gap-2.5">
+                <CredentialIntegrationIcon
+                  type={editing ? editing.type : formType}
+                  className="size-4"
+                  wrapperClassName="size-8 rounded-lg"
+                />
                 <DialogTitle>{editing ? editing.name : 'Nova credencial'}</DialogTitle>
               </div>
               {editing && renderCredentialStatusBadge(editing)}
@@ -801,7 +865,19 @@ export function CredentialsPage() {
           ) : (
             <form onSubmit={handleSave} className="space-y-4">
               <div className="space-y-1.5">
-                <Label>Tipo de integração</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Tipo de integração</Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-auto px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={openCatalogFromForm}
+                  >
+                    <LayoutGrid className="mr-1.5 size-3.5" aria-hidden="true" />
+                    Ver todas as integrações
+                  </Button>
+                </div>
                 <Select
                   value={formType}
                   onValueChange={(val) => {
