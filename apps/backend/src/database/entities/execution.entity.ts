@@ -8,7 +8,12 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { Automation } from './automation.entity';
+import {
+  Automation,
+  ExecutionMode,
+  RepositoryAccessMode,
+  RepositoryPermission,
+} from './automation.entity';
 import { ExecutionArtifact } from './execution-artifact.entity';
 import { NotificationChannel } from './notification-channel.entity';
 
@@ -17,6 +22,29 @@ export enum TriggerType {
   CRON = 'CRON',
   WEBHOOK = 'WEBHOOK',
   API = 'API',
+  PLAYGROUND = 'PLAYGROUND',
+}
+
+export interface PlaygroundExecutionConfig {
+  title?: string;
+  executionMode: ExecutionMode;
+  scriptContent?: string | null;
+  promptTemplate?: string | null;
+  timeoutSec?: number;
+  aiProviderId?: string | null;
+  aiModel?: string | null;
+  aiOptions?: Record<string, unknown>;
+  credentialIds?: string[];
+  tagFilters?: string[];
+  channelIds?: string[];
+  repositoryAccessMode?: RepositoryAccessMode;
+  defaultRepositoryPermission?: RepositoryPermission;
+  repositoryBindings?: Array<{
+    repositoryId: string;
+    permission?: RepositoryPermission;
+  }>;
+  artifactsEnabled?: boolean;
+  artifactsPublicByDefault?: boolean;
 }
 
 export enum ExecutionStatus {
@@ -41,12 +69,15 @@ export class Execution {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ name: 'automation_id', type: 'uuid' })
-  automationId: string;
+  @Column({ name: 'automation_id', type: 'uuid', nullable: true })
+  automationId: string | null;
 
-  @ManyToOne(() => Automation, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Automation, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'automation_id' })
-  automation: Automation;
+  automation: Automation | null;
+
+  @Column({ name: 'playground_config', type: 'jsonb', nullable: true })
+  playgroundConfig: PlaygroundExecutionConfig | null;
 
   @Column({ name: 'trigger_type', type: 'enum', enum: TriggerType })
   triggerType: TriggerType;

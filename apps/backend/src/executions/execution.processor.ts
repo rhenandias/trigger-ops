@@ -13,7 +13,9 @@ import { ArtifactsService } from '../artifacts/artifacts.service';
 import { ChannelsService } from '../channels/channels.service';
 import { CredentialsService } from '../credentials/credentials.service';
 import {
+  AiProvider,
   Automation,
+  ChannelDispatchCondition,
   CodeRepository,
   CodeRepositoryStatus,
   Credential,
@@ -21,6 +23,7 @@ import {
   ExecutionArtifact,
   ExecutionMode,
   ExecutionStatus,
+  NotificationChannel,
   RepositoryAccessMode,
   RepositoryPermission,
   TriggerType,
@@ -36,6 +39,28 @@ import { EXEC_CANCEL_CHANNEL, EXEC_LOG_CHANNEL } from './executions.service';
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)/g;
 
+interface ResolvedExecutionTarget {
+  id: string | null;
+  name: string;
+  slug: string;
+  isPlayground: boolean;
+  executionMode: ExecutionMode;
+  scriptContent: string | null;
+  promptTemplate: string | null;
+  argsSchema: Record<string, unknown>[];
+  timeoutSec: number;
+  aiProvider: AiProvider | null;
+  aiModel: string | null;
+  aiOptions: Record<string, unknown>;
+  credentials: Array<{ credential: Credential | null; tagFilter: string | null }>;
+  channels: Array<{ channel: NotificationChannel; condition: ChannelDispatchCondition }>;
+  repositoryAccessMode: RepositoryAccessMode;
+  defaultRepositoryPermission: RepositoryPermission;
+  repositories: Array<{ repository: CodeRepository; permission: RepositoryPermission }>;
+  artifactsEnabled: boolean;
+  artifactsPublicByDefault: boolean;
+}
+
 @Processor('automation-executions', { concurrency: 4 })
 export class ExecutionProcessor extends WorkerHost {
   private readonly logger = new Logger(ExecutionProcessor.name);
@@ -46,10 +71,14 @@ export class ExecutionProcessor extends WorkerHost {
     private readonly executionsRepo: Repository<Execution>,
     @InjectRepository(Automation)
     private readonly automationsRepo: Repository<Automation>,
+    @InjectRepository(AiProvider)
+    private readonly aiProvidersRepo: Repository<AiProvider>,
     @InjectRepository(Credential)
     private readonly credsRepo: Repository<Credential>,
     @InjectRepository(CodeRepository)
     private readonly codeReposRepo: Repository<CodeRepository>,
+    @InjectRepository(NotificationChannel)
+    private readonly channelsRepo: Repository<NotificationChannel>,
     private readonly credentialsService: CredentialsService,
     private readonly repositoriesService: RepositoriesService,
     private readonly channelsService: ChannelsService,
@@ -102,21 +131,12 @@ export class ExecutionProcessor extends WorkerHost {
       return;
     }
 
-    const automation = await this.automationsRepo.findOne({
-      where: { id: exec.automationId },
-      relations: [
-        'aiProvider',
-        'credentials',
-        'credentials.credential',
-        'channels',
-        'channels.channel',
-        'repositories',
-        'repositories.repository',
-      ],
-    });
+    const automation = await this.resolveExecutionTarget(exec);
     if (!automation) {
       exec.status = ExecutionStatus.FAILED;
-      exec.rawLogs = '[erro] Automação associada não encontrada.';
+      exec.rawLogs = exec.automationId
+        ? '[erro] Automação associada não encontrada.'
+        : '[erro] Configuração de Playground não encontrada para esta execução.';
       exec.finishedAt = new Date();
       await this.executionsRepo.save(exec);
       return;
@@ -179,7 +199,9 @@ export class ExecutionProcessor extends WorkerHost {
         }
       });
 
-      emitLine(`[trigger-ops] Iniciando automação "${automation.name}" (${automation.executionMode})`);
+      emitLine(
+        `[trigger-ops] Iniciando ${automation.isPlayground ? 'Playground' : 'automação'} "${automation.name}" (${automation.executionMode})`,
+      );
 
       // Resolve credenciais vinculadas (IDs diretos + tags + seleções dinâmicas nos args)
       const resolvedCreds = await this.resolveCredentials(automation, exec.inputArgs);
@@ -455,8 +477,133 @@ export class ExecutionProcessor extends WorkerHost {
     }
   }
 
+  private async resolveExecutionTarget(exec: Execution): Promise<ResolvedExecutionTarget | null> {
+    if (exec.automationId) {
+      const automation = await this.automationsRepo.findOne({
+        where: { id: exec.automationId },
+        relations: [
+          'aiProvider',
+          'credentials',
+          'credentials.credential',
+          'channels',
+          'channels.channel',
+          'repositories',
+          'repositories.repository',
+        ],
+      });
+      if (!automation) return null;
+
+      return {
+        id: automation.id,
+        name: automation.name,
+        slug: automation.slug,
+        isPlayground: false,
+        executionMode: automation.executionMode,
+        scriptContent: automation.scriptContent,
+        promptTemplate: automation.promptTemplate,
+        argsSchema: automation.argsSchema ?? [],
+        timeoutSec: automation.timeoutSec,
+        aiProvider: automation.aiProvider ?? null,
+        aiModel: automation.aiModel ?? null,
+        aiOptions: automation.aiOptions ?? {},
+        credentials: (automation.credentials ?? []).map((b) => ({
+          credential: b.credential ?? null,
+          tagFilter: b.tagFilter ?? null,
+        })),
+        channels: (automation.channels ?? [])
+          .filter((b) => Boolean(b.channel))
+          .map((b) => ({
+            channel: b.channel,
+            condition: b.condition,
+          })),
+        repositoryAccessMode: automation.repositoryAccessMode ?? RepositoryAccessMode.NONE,
+        defaultRepositoryPermission:
+          automation.defaultRepositoryPermission ?? RepositoryPermission.READ_ONLY,
+        repositories: (automation.repositories ?? [])
+          .filter((b) => Boolean(b.repository))
+          .map((b) => ({
+            repository: b.repository,
+            permission: b.permission ?? RepositoryPermission.READ_ONLY,
+          })),
+        artifactsEnabled: Boolean(automation.artifactsEnabled),
+        artifactsPublicByDefault: Boolean(
+          automation.artifactsEnabled && automation.artifactsPublicByDefault,
+        ),
+      };
+    }
+
+    const cfg = exec.playgroundConfig;
+    if (!cfg) return null;
+
+    const aiProvider = cfg.aiProviderId
+      ? await this.aiProvidersRepo.findOne({ where: { id: cfg.aiProviderId } })
+      : null;
+
+    const directCreds =
+      cfg.credentialIds && cfg.credentialIds.length > 0
+        ? await this.credsRepo.find({ where: { id: In(cfg.credentialIds) } })
+        : [];
+
+    const credentialBindings: Array<{ credential: Credential | null; tagFilter: string | null }> = [
+      ...directCreds.map((credential) => ({ credential, tagFilter: null })),
+      ...(cfg.tagFilters ?? [])
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((tagFilter) => ({ credential: null, tagFilter })),
+    ];
+
+    const linkedChannels =
+      cfg.channelIds && cfg.channelIds.length > 0
+        ? await this.channelsRepo.find({ where: { id: In(cfg.channelIds) } })
+        : [];
+
+    const repoIds = (cfg.repositoryBindings ?? []).map((b) => b.repositoryId).filter(Boolean);
+    const loadedRepos =
+      repoIds.length > 0 ? await this.codeReposRepo.find({ where: { id: In(repoIds) } }) : [];
+    const repoMap = new Map(loadedRepos.map((r) => [r.id, r]));
+
+    const resolvedRepoBindings = (cfg.repositoryBindings ?? [])
+      .map((b) => {
+        const repository = repoMap.get(b.repositoryId);
+        if (!repository) return null;
+        return {
+          repository,
+          permission: b.permission ?? RepositoryPermission.READ_ONLY,
+        };
+      })
+      .filter((x): x is { repository: CodeRepository; permission: RepositoryPermission } =>
+        Boolean(x),
+      );
+
+    return {
+      id: null,
+      name: cfg.title?.trim() || 'Playground',
+      slug: 'playground',
+      isPlayground: true,
+      executionMode: cfg.executionMode ?? ExecutionMode.AI_PROMPT,
+      scriptContent: cfg.scriptContent ?? null,
+      promptTemplate: cfg.promptTemplate ?? null,
+      argsSchema: [],
+      timeoutSec: cfg.timeoutSec ?? 300,
+      aiProvider,
+      aiModel: cfg.aiModel ?? null,
+      aiOptions: cfg.aiOptions ?? {},
+      credentials: credentialBindings,
+      channels: linkedChannels.map((channel) => ({
+        channel,
+        condition: ChannelDispatchCondition.ALWAYS,
+      })),
+      repositoryAccessMode: cfg.repositoryAccessMode ?? RepositoryAccessMode.NONE,
+      defaultRepositoryPermission:
+        cfg.defaultRepositoryPermission ?? RepositoryPermission.READ_ONLY,
+      repositories: resolvedRepoBindings,
+      artifactsEnabled: Boolean(cfg.artifactsEnabled),
+      artifactsPublicByDefault: Boolean(cfg.artifactsEnabled && cfg.artifactsPublicByDefault),
+    };
+  }
+
   private async resolveCredentials(
-    automation: Automation,
+    automation: ResolvedExecutionTarget,
     inputArgs: Record<string, unknown>,
   ): Promise<Credential[]> {
     const map = new Map<string, Credential>();
@@ -499,7 +646,7 @@ export class ExecutionProcessor extends WorkerHost {
   }
 
   private async resolveRepositories(
-    automation: Automation,
+    automation: ResolvedExecutionTarget,
   ): Promise<ResolvedExecutionRepository[]> {
     const mode = automation.repositoryAccessMode ?? RepositoryAccessMode.NONE;
     if (mode === RepositoryAccessMode.NONE) {

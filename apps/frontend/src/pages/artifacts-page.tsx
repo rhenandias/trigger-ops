@@ -134,10 +134,13 @@ export function ArtifactsPage() {
         key: 'automationId',
         label: 'Automação',
         allLabel: 'Todas as automações',
-        options: automations.map((auto) => ({
-          value: auto.id,
-          label: auto.name,
-        })),
+        options: [
+          { value: '__PLAYGROUND__', label: 'Playground (volátil)' },
+          ...automations.map((auto) => ({
+            value: auto.id,
+            label: auto.name,
+          })),
+        ],
       },
     ],
     [automations],

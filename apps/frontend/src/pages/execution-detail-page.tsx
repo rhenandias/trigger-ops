@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FilePlus2,
   FileText,
+  FlaskConical,
   Globe,
   Loader2,
   Lock,
@@ -399,6 +400,9 @@ export function ExecutionDetailPage() {
           </Button>
           <div>
             <div className="flex items-center gap-2">
+              {detail.triggerType === 'PLAYGROUND' && (
+                <FlaskConical className="size-4 text-pink-600 dark:text-pink-400" />
+              )}
               <h1 className="text-xl font-semibold tracking-tight">{detail.automationName}</h1>
               {renderStatusBadge(detail.status)}
             </div>
@@ -412,6 +416,23 @@ export function ExecutionDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {canEdit && detail.triggerType === 'PLAYGROUND' && detail.playgroundConfig && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                navigate('/playground', {
+                  state: {
+                    playgroundConfig: detail.playgroundConfig,
+                    inputArgs: detail.inputArgs,
+                  },
+                })
+              }
+            >
+              <FlaskConical className="mr-2 size-4 text-pink-600 dark:text-pink-400" />
+              Reabrir no Playground
+            </Button>
+          )}
           {isRunning && (
             <Button variant="destructive" size="sm" disabled={canceling} onClick={handleCancel}>
               <Ban className="mr-2 size-4" />
