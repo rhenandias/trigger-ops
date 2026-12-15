@@ -1,0 +1,218 @@
+import { generateText, LanguageModel, stepCountIs } from 'ai';
+import { AiExecutionRequest, AiExecutionResult } from '../ai-provider.interface';
+import { createLocalAgentTools } from './local-tools';
+
+const DEFAULT_MAX_TURNS = 25;
+
+export interface RunApiAgentParams {
+  model: LanguageModel;
+  providerLabel: string;
+  req: AiExecutionRequest;
+  providerOptions?: Record<string, Record<string, any>>;
+  maxOutputTokens?: number;
+}
+
+function buildSystemPrompt(workingDir: string, enableTools: boolean): string {
+  const base = [
+    'Você é um agente operacional autônomo executando dentro do Trigger Ops.',
+    'Siga rigorosamente as instruções do usuário e entregue uma resposta final clara, objetiva e bem formatada em Markdown.',
+    'Nunca imprima segredos, senhas, tokens ou chaves privadas na resposta ou em arquivos gerados.',
+  ];
+
+  if (enableTools) {
+    base.push(
+      `Você tem acesso a ferramentas locais (run_shell, read_file, write_file, edit_file, list_files) executadas no diretório de trabalho "${workingDir}".`,
+      'Todas as credenciais, repositórios, variáveis $TRG_* ($TRG_RUN_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, etc.) já estão carregadas no ambiente de run_shell.',
+      'Use as ferramentas sempre que precisar coletar dados, executar comandos, inspecionar repositórios, gravar artefatos em $TRG_ARTIFACTS_DIR ou criar $TRG_SKIP_NOTIFY_FILE.',
+    );
+  }
+
+  return base.join('\n');
+}
+
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    const anyErr = err as Error & { statusCode?: number; responseBody?: string };
+    if (anyErr.statusCode) {
+      return `HTTP ${anyErr.statusCode}: ${err.message}`;
+    }
+    return err.message;
+  }
+  return String(err);
+}
+
+export async function runApiAgent(params: RunApiAgentParams): Promise<AiExecutionResult> {
+  const { model, providerLabel, req, providerOptions, maxOutputTokens } = params;
+  const settings = (req.settings || {}) as Record<string, unknown>;
+  const enableTools = settings.enableTools !== false;
+  const rawMaxTurns = Number(settings.maxTurns);
+  const maxTurns =
+    Number.isFinite(rawMaxTurns) && rawMaxTurns >= 1
+      ? Math.min(100, Math.floor(rawMaxTurns))
+      : DEFAULT_MAX_TURNS;
+  const rawMaxRetries = Number(settings.maxRetries);
+  const maxRetries =
+    settings.maxRetries !== undefined && Number.isFinite(rawMaxRetries) && rawMaxRetries >= 0
+      ? Math.min(5, Math.floor(rawMaxRetries))
+      : 3;
+
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort(new Error('EXECUTION_CANCELED'));
+  };
+  if (req.abortSignal) {
+    if (req.abortSignal.aborted) {
+      return {
+        status: 'CANCELED',
+        responseText: 'Execução cancelada pelo usuário.',
+        exitCode: -1,
+      };
+    }
+    req.abortSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const timeoutMs = Math.max(10, req.timeoutSec || 300) * 1000;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error('EXECUTION_TIMEOUT'));
+  }, timeoutMs);
+
+  const tools = enableTools
+    ? createLocalAgentTools({
+        workingDir: req.workingDir,
+        env: req.env,
+        providerLabel,
+        abortSignal: controller.signal,
+        defaultCommandTimeoutSec: Math.min(120, Math.max(15, Math.floor((req.timeoutSec || 300) / 2))),
+        onLogLine: req.onLogLine,
+        onSpawn: req.onSpawn,
+      })
+    : undefined;
+
+  let stepCounter = 0;
+
+  try {
+    req.onLogLine(
+      `[${providerLabel}] Iniciando execução via API (ferramentas: ${enableTools ? 'ativas' : 'desativadas'}, maxTurns: ${maxTurns})...`,
+    );
+
+    const result = await generateText({
+      model,
+      system: buildSystemPrompt(req.workingDir, enableTools),
+      prompt: req.prompt,
+      ...(tools ? { tools, stopWhen: stepCountIs(maxTurns) } : {}),
+      ...(maxOutputTokens ? { maxOutputTokens } : {}),
+      ...(providerOptions ? { providerOptions } : {}),
+      maxRetries,
+      abortSignal: controller.signal,
+      onStepFinish: (step) => {
+        stepCounter += 1;
+        const toolCount = step.toolCalls?.length ?? 0;
+        const finishReason = step.finishReason;
+        const reasonTag =
+          finishReason && finishReason !== 'stop' && finishReason !== 'tool-calls'
+            ? ` [finishReason: ${finishReason}]`
+            : '';
+
+        if (toolCount > 0) {
+          const names = step.toolCalls.map((tc) => tc.toolName).join(', ');
+          const failedCount = (step.toolResults || []).filter((tr) => {
+            const out = (tr as { output?: unknown; result?: unknown }).output ??
+              (tr as { result?: unknown }).result;
+            if (!out || typeof out !== 'object') return false;
+            const rec = out as Record<string, unknown>;
+            if (rec.ok === false || rec.timedOut === true || rec.aborted === true) return true;
+            if (typeof rec.exitCode === 'number' && rec.exitCode !== 0) return true;
+            return false;
+          }).length;
+          const failTag = failedCount > 0 ? ` — ${failedCount} com erro` : '';
+          req.onLogLine(
+            `[${providerLabel}] Turno ${stepCounter}: ${toolCount} chamada(s) de ferramenta (${names})${failTag}${reasonTag}.`,
+          );
+        } else {
+          req.onLogLine(
+            `[${providerLabel}] Turno ${stepCounter}: resposta final concluída${reasonTag}.`,
+          );
+        }
+      },
+    });
+
+    const totalSteps = result.steps?.length ?? stepCounter;
+    const lastStep = result.steps?.[result.steps.length - 1];
+    if (enableTools && totalSteps >= maxTurns && (lastStep?.toolCalls?.length ?? 0) > 0) {
+      req.onLogLine(
+        `[${providerLabel}] Aviso: limite de maxTurns (${maxTurns}) atingido com chamadas de ferramenta pendentes.`,
+      );
+    }
+
+    const usage = result.totalUsage || result.usage;
+    const tokenUsage: Record<string, unknown> | undefined = usage
+      ? {
+          inputTokens: usage.inputTokens ?? 0,
+          outputTokens: usage.outputTokens ?? 0,
+          totalTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+          ...(usage.inputTokenDetails?.cacheReadTokens
+            ? { cachedInputTokens: usage.inputTokenDetails.cacheReadTokens }
+            : {}),
+          ...(usage.outputTokenDetails?.reasoningTokens
+            ? { reasoningTokens: usage.outputTokenDetails.reasoningTokens }
+            : {}),
+          steps: totalSteps,
+        }
+      : undefined;
+
+    if (usage) {
+      const parts = [
+        `${totalSteps} turno(s)`,
+        `in: ${usage.inputTokens ?? 0}`,
+        ...(usage.inputTokenDetails?.cacheReadTokens
+          ? [`cache: ${usage.inputTokenDetails.cacheReadTokens}`]
+          : []),
+        `out: ${usage.outputTokens ?? 0}`,
+        ...(usage.outputTokenDetails?.reasoningTokens
+          ? [`reasoning: ${usage.outputTokenDetails.reasoningTokens}`]
+          : []),
+      ];
+      req.onLogLine(`[${providerLabel}] Resumo: ${parts.join(' · ')}.`);
+    }
+
+    return {
+      status: 'SUCCESS',
+      responseText: (result.text || '').trim() || '(Resposta vazia retornada pela API)',
+      tokenUsage,
+      exitCode: 0,
+    };
+  } catch (err) {
+    if (req.abortSignal?.aborted) {
+      req.onLogLine(`[${providerLabel}] Execução cancelada.`);
+      return {
+        status: 'CANCELED',
+        responseText: 'Execução cancelada pelo usuário.',
+        exitCode: -1,
+      };
+    }
+    if (timedOut) {
+      req.onLogLine(`[${providerLabel}] Tempo limite (${req.timeoutSec}s) excedido.`);
+      return {
+        status: 'TIMEOUT',
+        responseText: `Timeout: tempo limite de ${req.timeoutSec}s excedido aguardando resposta da API (${providerLabel}). Isso indica lentidão ou fila no modelo/provedor, e não necessariamente um erro na chave de API.`,
+        exitCode: -1,
+      };
+    }
+
+    const msg = extractErrorMessage(err);
+    req.onLogLine(`[${providerLabel}:erro] ${msg}`);
+    return {
+      status: 'ERROR',
+      responseText: `Erro na execução via API (${providerLabel}): ${msg}`,
+      exitCode: -1,
+    };
+  } finally {
+    clearTimeout(timer);
+    if (req.abortSignal) {
+      req.abortSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}

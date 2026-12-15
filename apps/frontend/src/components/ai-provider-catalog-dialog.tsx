@@ -1,0 +1,248 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  ExternalLink,
+  KeyRound,
+  Search,
+  X,
+} from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  API_PROVIDER_CATALOG_LIST,
+  ApiProviderIcon,
+} from '@/lib/ai-provider-catalog'
+import type { ApiAiProviderDriver } from '@/lib/api'
+import { matchesSearchQuery } from '@/lib/list-filters'
+
+interface AiProviderCatalogDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  selectedDriver?: ApiAiProviderDriver | null
+  onSelectDriver: (driver: ApiAiProviderDriver) => void
+}
+
+export function AiProviderCatalogDialog({
+  open,
+  onOpenChange,
+  selectedDriver = null,
+  onSelectDriver,
+}: AiProviderCatalogDialogProps) {
+  const [query, setQuery] = useState('')
+  const searchInputId = useId()
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const timer = window.setTimeout(() => {
+      searchInputRef.current?.focus()
+    }, 40)
+    return () => window.clearTimeout(timer)
+  }, [open])
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setQuery('')
+    onOpenChange(nextOpen)
+  }
+
+  const handleSelect = (driver: ApiAiProviderDriver) => {
+    setQuery('')
+    onSelectDriver(driver)
+  }
+
+  const filteredItems = useMemo(() => {
+    if (!query.trim()) return API_PROVIDER_CATALOG_LIST
+    return API_PROVIDER_CATALOG_LIST.filter((meta) =>
+      matchesSearchQuery(
+        query,
+        meta.label,
+        meta.shortLabel,
+        meta.driver,
+        meta.category,
+        meta.summary,
+        ...meta.keywords,
+      ),
+    )
+  }, [query])
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <div className="space-y-4 border-b bg-background px-6 pt-5 pb-4">
+          <DialogHeader className="pr-8">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <KeyRound className="size-4" aria-hidden="true" />
+              </span>
+              <div>
+                <DialogTitle className="text-lg">Catálogo de Provedores via API</DialogTitle>
+                <DialogDescription className="mt-0.5">
+                  Escolha o provedor para cadastrar uma nova conexão por chave de API. Você pode criar múltiplas conexões do mesmo provedor (ex.: uma por projeto ou equipe).
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1">
+              <Label htmlFor={searchInputId} className="sr-only">
+                Buscar provedor de API por nome ou modelo
+              </Label>
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                ref={searchInputRef}
+                id={searchInputId}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar provedor (ex: Gemini, Claude, OpenAI, DeepSeek, GPT)..."
+                className="pl-9 pr-9"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('')
+                    searchInputRef.current?.focus()
+                  }}
+                  aria-label="Limpar busca"
+                  className="absolute top-1/2 right-2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <p
+              aria-live="polite"
+              className="shrink-0 text-xs text-muted-foreground sm:text-right"
+            >
+              {query.trim()
+                ? `${filteredItems.length} de ${API_PROVIDER_CATALOG_LIST.length} provedores`
+                : `${API_PROVIDER_CATALOG_LIST.length} provedores disponíveis`}
+            </p>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {filteredItems.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 px-6 py-12 text-center">
+              <Search className="mb-3 size-8 text-muted-foreground/60" aria-hidden="true" />
+              <p className="text-sm font-medium">Nenhum provedor encontrado</p>
+              <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                Não encontramos provedores correspondentes a &quot;{query}&quot;. Tente outro termo ou limpe a busca.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-4"
+                onClick={() => {
+                  setQuery('')
+                  searchInputRef.current?.focus()
+                }}
+              >
+                Limpar busca
+              </Button>
+            </div>
+          ) : (
+            <ul
+              role="list"
+              className="grid list-none grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              {filteredItems.map((meta) => {
+                const isCurrent = selectedDriver === meta.driver
+                return (
+                  <li key={meta.driver} className="flex">
+                    <div
+                      className={`group relative flex w-full flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all duration-150 hover:border-primary/50 hover:bg-accent/30 hover:shadow-sm focus-within:ring-2 focus-within:ring-ring/60 ${
+                        isCurrent
+                          ? 'border-primary/60 ring-1 ring-primary/30'
+                          : 'border-border'
+                      }`}
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <ApiProviderIcon
+                            driver={meta.driver}
+                            className="size-6"
+                            wrapperClassName="size-11 rounded-xl"
+                          />
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {isCurrent && (
+                              <Badge variant="default" className="text-[10px]">
+                                Selecionado
+                              </Badge>
+                            )}
+                            <Badge variant="secondary" className="text-[11px] font-normal">
+                              {meta.category}
+                            </Badge>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <h3 className="text-sm font-semibold tracking-tight text-card-foreground">
+                            <button
+                              type="button"
+                              onClick={() => handleSelect(meta.driver)}
+                              className="text-left outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:underline"
+                            >
+                              {meta.label}
+                            </button>
+                          </h3>
+                          <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
+                            {meta.summary}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                        <a
+                          href={meta.docsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${meta.docsLabel} (abre em nova aba)`}
+                          className="relative z-10 inline-flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        >
+                          <span>{meta.docsLabel}</span>
+                          <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                        </a>
+
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-primary/80 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-primary"
+                        >
+                          Selecionar
+                          <ArrowRight className="size-3.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+
+        <DialogFooter className="mx-0 mb-0 rounded-b-xl px-6 py-3.5">
+          <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
+            Cancelar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

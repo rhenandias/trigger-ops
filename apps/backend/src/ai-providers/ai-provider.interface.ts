@@ -1,5 +1,10 @@
 import { ChildProcess } from 'child_process';
 
+export interface AiProviderRuntimeConfig {
+  apiKey?: string;
+  baseUrl?: string;
+}
+
 export interface AiExecutionRequest {
   prompt: string;
   model?: string | null;
@@ -7,6 +12,8 @@ export interface AiExecutionRequest {
   env: Record<string, string>;
   timeoutSec: number;
   settings?: Record<string, unknown>;
+  config?: AiProviderRuntimeConfig;
+  abortSignal?: AbortSignal;
   onLogLine: (line: string) => void;
   onSpawn?: (child: ChildProcess) => void;
 }
@@ -48,9 +55,9 @@ export interface CliCommandSpec {
 }
 
 export interface IAiProviderDriver {
-  getStatus(): Promise<AiProviderStatus>;
-  listModels(): Promise<string[]>;
-  listModelInfos?(): Promise<AiModelInfo[]>;
+  getStatus(config?: AiProviderRuntimeConfig): Promise<AiProviderStatus>;
+  listModels(config?: AiProviderRuntimeConfig): Promise<string[]>;
+  listModelInfos?(config?: AiProviderRuntimeConfig): Promise<AiModelInfo[]>;
   execute(req: AiExecutionRequest): Promise<AiExecutionResult>;
   getInstallSpec?(isUpdate: boolean): CliCommandSpec;
   getLoginSpec?(): CliCommandSpec;

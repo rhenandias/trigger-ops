@@ -71,7 +71,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -90,6 +92,7 @@ import { ViewModeToggle, useViewMode } from "@/components/view-mode-toggle";
 import { useAuth } from "@/contexts/auth-context";
 import { usePersistedListFilters } from "@/contexts/list-state-context";
 import { useRowSelection } from "@/hooks/use-row-selection";
+import { isApiDriver } from "@/lib/ai-provider-catalog";
 import {
   api,
   type AutomationItem,
@@ -413,6 +416,16 @@ export function AutomationsPage() {
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "pt-BR"));
   }, [cards, category]);
+
+  const cliProviders = useMemo(
+    () => providers.filter((p) => !isApiDriver(p.driver, p.connectionType)),
+    [providers],
+  );
+
+  const apiProviders = useMemo(
+    () => providers.filter((p) => isApiDriver(p.driver, p.connectionType)),
+    [providers],
+  );
 
   const selectedProvider = useMemo(
     () => providers.find((p) => p.id === aiProviderId) || null,
@@ -1844,11 +1857,26 @@ export function AutomationsPage() {
                           </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
-                          {providers.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>
-                              {p.name}
-                            </SelectItem>
-                          ))}
+                          {cliProviders.length > 0 && (
+                            <SelectGroup>
+                              <SelectLabel>Agentes Binários (CLI)</SelectLabel>
+                              {cliProviders.map((p) => (
+                                <SelectItem key={p.id} value={p.id}>
+                                  {p.name}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          )}
+                          {apiProviders.length > 0 && (
+                            <SelectGroup>
+                              <SelectLabel>Agentes via API</SelectLabel>
+                              {apiProviders.map((p) => (
+                                <SelectItem key={p.id} value={p.id}>
+                                  {p.name}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          )}
                         </SelectContent>
                       </Select>
                       {fieldErrors.aiProviderId && (

@@ -9,6 +9,7 @@ import { CliTerminalService } from './cli-terminal.service';
 import {
   CliTerminalInputDto,
   CliTerminalResizeDto,
+  CreateApiAiProviderDto,
   StartCliTerminalDto,
   TestAiProviderDto,
   UpdateAiProviderDto,
@@ -28,6 +29,20 @@ export class AiProvidersController {
   @ApiOperation({ summary: 'Lista provedores de IA com status de instalação e autenticação no ambiente' })
   list() {
     return this.aiProvidersService.list();
+  }
+
+  @Post()
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Cadastra um novo conector de provedor de IA via chave de API (ADMIN)' })
+  create(@Body() dto: CreateApiAiProviderDto) {
+    return this.aiProvidersService.createApiProvider(dto);
+  }
+
+  @Delete(':slug')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Remove um conector de provedor de IA via API (ADMIN)' })
+  remove(@Param('slug') slug: string) {
+    return this.aiProvidersService.removeApiProvider(slug);
   }
 
   @Post('scan')

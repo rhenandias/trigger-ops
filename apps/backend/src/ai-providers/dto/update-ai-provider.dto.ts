@@ -10,7 +10,67 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
+import { AiProviderDriver } from '../../database/entities';
+
+export const API_DRIVER_VALUES = [
+  AiProviderDriver.GEMINI_API,
+  AiProviderDriver.CLAUDE_API,
+  AiProviderDriver.OPENAI_API,
+  AiProviderDriver.DEEPSEEK_API,
+] as const;
+
+export class CreateApiAiProviderDto {
+  @ApiProperty({ example: 'OpenAI — Projeto Principal' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  name!: string;
+
+  @ApiPropertyOptional({ example: 'openai-projeto-principal' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  slug?: string;
+
+  @ApiProperty({ enum: API_DRIVER_VALUES, example: AiProviderDriver.OPENAI_API })
+  @IsIn(API_DRIVER_VALUES)
+  driver!: (typeof API_DRIVER_VALUES)[number];
+
+  @ApiProperty({ description: 'Chave de API do provedor (armazenada criptografada)' })
+  @IsString()
+  @MinLength(4)
+  @MaxLength(512)
+  apiKey!: string;
+
+  @ApiPropertyOptional({
+    description: 'Endpoint customizado opcional (ex.: proxy ou gateway compatível)',
+    example: 'https://api.openai.com/v1',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  baseUrl?: string;
+
+  @ApiPropertyOptional({ example: 'gpt-5' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  defaultModel?: string;
+
+  @ApiPropertyOptional({
+    example: {
+      effort: 'medium',
+      defaultTimeoutSec: 300,
+      enableTools: true,
+      maxTurns: 25,
+    },
+  })
+  @IsOptional()
+  @IsObject()
+  settings?: Record<string, unknown>;
+}
 
 export class UpdateAiProviderDto {
   @ApiPropertyOptional()
@@ -33,6 +93,22 @@ export class UpdateAiProviderDto {
   @IsArray()
   @IsString({ each: true })
   availableModels?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Nova chave de API (apenas para provedores de API)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  apiKey?: string;
+
+  @ApiPropertyOptional({
+    description: 'Endpoint customizado opcional (apenas para provedores de API)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  baseUrl?: string;
 
   @ApiPropertyOptional({
     example: {
