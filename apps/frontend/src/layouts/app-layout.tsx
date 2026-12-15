@@ -4,6 +4,7 @@ import {
   Bot,
   FileCode2,
   FileText,
+  FlaskConical,
   FolderGit2,
   History,
   KeyRound,
@@ -70,6 +71,7 @@ import { api } from '@/lib/api'
 const NAV_ITEMS = [
   { title: 'Dashboard', to: '/', icon: LayoutDashboard, iconColor: 'text-sky-600 dark:text-sky-400' },
   { title: 'Automações', to: '/automations', icon: FileCode2, iconColor: 'text-violet-600 dark:text-violet-400' },
+  { title: 'Playground', to: '/playground', icon: FlaskConical, iconColor: 'text-pink-600 dark:text-pink-400' },
   { title: 'Execuções', to: '/executions', icon: History, iconColor: 'text-emerald-600 dark:text-emerald-400' },
   { title: 'Artefatos', to: '/artifacts', icon: FileText, iconColor: 'text-fuchsia-600 dark:text-fuchsia-400' },
   { title: 'Hub de Credenciais', to: '/credentials', icon: KeyRound, iconColor: 'text-amber-600 dark:text-amber-400' },

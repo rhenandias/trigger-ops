@@ -1,4 +1,4 @@
-import { createAnthropic } from '@ai-sdk/anthropic';
+import { anthropicModelCapabilities, createAnthropic } from '@ai-sdk/anthropic';
 import { Injectable } from '@nestjs/common';
 import {
   AiExecutionRequest,
@@ -13,36 +13,53 @@ import { runApiAgent } from './api-runtime/api-agent.runner';
 
 const DEFAULT_BASE_URL = 'https://api.anthropic.com/v1';
 const ANTHROPIC_VERSION = '2023-06-01';
+const MAX_MODEL_PAGES = 10;
 
-const CLAUDE_EFFORTS: AiModelEffortInfo[] = [
-  { effort: 'low', description: 'Raciocínio leve (2k tokens)' },
-  { effort: 'medium', description: 'Equilibrado (8k tokens)' },
-  { effort: 'high', description: 'Aprofundado (16k tokens)' },
-  { effort: 'xhigh', description: 'Muito alto (24k tokens)' },
-  { effort: 'max', description: 'Máximo (32k tokens)' },
-];
+const EFFORT_DESCRIPTIONS: Record<string, string> = {
+  low: 'Raciocínio leve e rápido',
+  medium: 'Equilibrado (padrão)',
+  high: 'Raciocínio aprofundado',
+  xhigh: 'Muito alto para análises complexas',
+  max: 'Profundidade máxima disponível',
+};
+
+const CLAUDE_FULL_EFFORTS: AiModelEffortInfo[] = ['low', 'medium', 'high', 'xhigh', 'max'].map(
+  (effort) => ({ effort, description: EFFORT_DESCRIPTIONS[effort] }),
+);
+
+const CLAUDE_46_EFFORTS: AiModelEffortInfo[] = ['low', 'medium', 'high', 'max'].map((effort) => ({
+  effort,
+  description: EFFORT_DESCRIPTIONS[effort],
+}));
 
 const FALLBACK_MODELS: AiModelInfo[] = [
   {
-    slug: 'claude-sonnet-4-5',
-    displayName: 'Claude Sonnet 4.5',
-    description: 'Equilíbrio ideal entre qualidade de código, raciocínio e custo.',
+    slug: 'claude-sonnet-5-5',
+    displayName: 'Claude Sonnet 5.5',
+    description: 'Equilíbrio ideal entre qualidade de código, raciocínio adaptativo e custo.',
     defaultEffort: 'medium',
-    supportedEfforts: CLAUDE_EFFORTS,
+    supportedEfforts: CLAUDE_FULL_EFFORTS,
   },
   {
-    slug: 'claude-opus-4-1',
-    displayName: 'Claude Opus 4.1',
-    description: 'Máxima capacidade para análises profundas e tarefas complexas.',
+    slug: 'claude-opus-5-5',
+    displayName: 'Claude Opus 5.5',
+    description: 'Máxima capacidade para análises profundas, arquitetura e tarefas complexas.',
     defaultEffort: 'high',
-    supportedEfforts: CLAUDE_EFFORTS,
+    supportedEfforts: CLAUDE_FULL_EFFORTS,
   },
   {
-    slug: 'claude-haiku-4-5',
-    displayName: 'Claude Haiku 4.5',
-    description: 'Rápido e econômico para automações frequentes.',
+    slug: 'claude-haiku-5-5',
+    displayName: 'Claude Haiku 5.5',
+    description: 'Rápido e econômico para automações frequentes com raciocínio adaptativo.',
     defaultEffort: 'low',
-    supportedEfforts: CLAUDE_EFFORTS,
+    supportedEfforts: CLAUDE_FULL_EFFORTS,
+  },
+  {
+    slug: 'claude-sonnet-4-6',
+    displayName: 'Claude Sonnet 4.6',
+    description: 'Geração Claude 4.6 com suporte a raciocínio adaptativo e ferramentas.',
+    defaultEffort: 'medium',
+    supportedEfforts: CLAUDE_46_EFFORTS,
   },
 ];
 
@@ -52,25 +69,90 @@ interface AnthropicModelListItem {
   created_at?: string;
 }
 
+interface AnthropicThinkingCapability {
+  mode: 'adaptive' | 'budget' | 'none';
+  efforts: string[];
+}
+
 function normalizeBaseUrl(raw?: string): string {
   const trimmed = (raw || '').trim().replace(/\/+$/, '');
   return trimmed || DEFAULT_BASE_URL;
 }
 
-function supportsExtendedThinking(modelSlug: string): boolean {
+function getThinkingCapability(modelSlug: string): AnthropicThinkingCapability {
+  const caps = anthropicModelCapabilities(modelSlug);
+  const reasoning = caps?.endpoints?.messages?.capabilities?.reasoning;
+
+  if (reasoning) {
+    if (!reasoning.support) {
+      return { mode: 'none', efforts: [] };
+    }
+    if (reasoning.adaptive) {
+      const rawEfforts = Array.isArray(reasoning.efforts) ? reasoning.efforts : [];
+      const usable = rawEfforts.filter((e) => e in EFFORT_DESCRIPTIONS);
+      return {
+        mode: 'adaptive',
+        efforts: usable.length > 0 ? usable : ['low', 'medium', 'high', 'xhigh', 'max'],
+      };
+    }
+    if (reasoning.budget) {
+      return {
+        mode: 'budget',
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      };
+    }
+  }
+
   const lower = modelSlug.toLowerCase();
-  return /claude-(3-7|sonnet-4|opus-4|haiku-4|4)/.test(lower);
+  // Claude 4.6+ e Claude 5+ (e gerações futuras) utilizam Adaptive Thinking
+  if (/claude-(?:opus|sonnet|haiku|fable)-(?:[5-9]|[1-9]\d+|4-[6-9])/.test(lower)) {
+    return { mode: 'adaptive', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] };
+  }
+  // Claude 3.7 e 4.0-4.5 utilizam budgetTokens fixo
+  if (/claude-(?:3-7|sonnet-4|opus-4|haiku-4|4)/.test(lower)) {
+    return { mode: 'budget', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] };
+  }
+  return { mode: 'none', efforts: [] };
 }
 
 function buildClaudeOptions(modelSlug: string, effort?: string): {
   providerOptions?: Record<string, Record<string, any>>;
   maxOutputTokens: number;
 } {
-  if (!supportsExtendedThinking(modelSlug)) {
+  const cap = getThinkingCapability(modelSlug);
+  if (cap.mode === 'none') {
     return { maxOutputTokens: 8192 };
   }
 
   const normalized = (effort || 'medium').toLowerCase();
+
+  if (cap.mode === 'adaptive') {
+    let resolved = normalized;
+    if (!cap.efforts.includes(resolved)) {
+      if (resolved === 'xhigh' && cap.efforts.includes('high')) {
+        resolved = 'high';
+      } else if (resolved === 'max' && cap.efforts.includes('high')) {
+        resolved = 'high';
+      } else if (cap.efforts.includes('medium')) {
+        resolved = 'medium';
+      } else {
+        resolved = cap.efforts[0] || 'medium';
+      }
+    }
+
+    return {
+      providerOptions: {
+        anthropic: {
+          thinking: {
+            type: 'adaptive',
+          },
+          effort: resolved,
+        },
+      },
+      maxOutputTokens: 16384,
+    };
+  }
+
   const budgetMap: Record<string, number> = {
     low: 2048,
     medium: 8192,
@@ -106,29 +188,52 @@ export class ClaudeApiDriver implements IAiProviderDriver {
       return { ok: false, status: 0, models: [], errorText: 'Chave de API não configurada.' };
     }
     const baseUrl = normalizeBaseUrl(config.baseUrl);
-    const url = `${baseUrl}/models?limit=100`;
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': ANTHROPIC_VERSION,
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
+    const allModels: AnthropicModelListItem[] = [];
+    let afterId: string | undefined;
+    let lastStatus = 200;
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      return {
-        ok: false,
-        status: res.status,
-        models: [],
-        errorText: body.slice(0, 300) || `HTTP ${res.status}`,
+    for (let page = 0; page < MAX_MODEL_PAGES; page += 1) {
+      const params = new URLSearchParams({ limit: '1000' });
+      if (afterId) params.set('after_id', afterId);
+      const url = `${baseUrl}/models?${params.toString()}`;
+
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': ANTHROPIC_VERSION,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      lastStatus = res.status;
+      if (!res.ok) {
+        if (allModels.length > 0) break;
+        const body = await res.text().catch(() => '');
+        return {
+          ok: false,
+          status: res.status,
+          models: [],
+          errorText: body.slice(0, 300) || `HTTP ${res.status}`,
+        };
+      }
+
+      const data = (await res.json()) as {
+        data?: AnthropicModelListItem[];
+        has_more?: boolean;
+        last_id?: string;
       };
+      const items = data.data || [];
+      allModels.push(...items);
+
+      if (!data.has_more || !data.last_id || items.length === 0) {
+        break;
+      }
+      afterId = data.last_id;
     }
 
-    const data = (await res.json()) as { data?: AnthropicModelListItem[] };
-    return { ok: true, status: res.status, models: data.data || [] };
+    return { ok: true, status: lastStatus, models: allModels };
   }
 
   async getStatus(config?: AiProviderRuntimeConfig): Promise<AiProviderStatus> {
@@ -177,13 +282,27 @@ export class ClaudeApiDriver implements IAiProviderDriver {
 
       const filtered = res.models
         .filter((m) => Boolean(m.id && m.id.startsWith('claude-')))
+        .sort((a, b) => {
+          const timeA = a.created_at ? Date.parse(a.created_at) : 0;
+          const timeB = b.created_at ? Date.parse(b.created_at) : 0;
+          if (timeB !== timeA) return timeB - timeA;
+          return (b.id || '').localeCompare(a.id || '', undefined, { numeric: true });
+        })
         .map((m): AiModelInfo => {
           const slug = m.id!;
-          const thinking = supportsExtendedThinking(slug);
+          const cap = getThinkingCapability(slug);
           return {
             slug,
             displayName: m.display_name?.trim() || slug,
-            ...(thinking ? { defaultEffort: 'medium', supportedEfforts: CLAUDE_EFFORTS } : {}),
+            ...(cap.mode !== 'none'
+              ? {
+                  defaultEffort: cap.efforts.includes('medium') ? 'medium' : cap.efforts[0],
+                  supportedEfforts: cap.efforts.map((effort) => ({
+                    effort,
+                    description: EFFORT_DESCRIPTIONS[effort],
+                  })),
+                }
+              : {}),
           };
         });
 

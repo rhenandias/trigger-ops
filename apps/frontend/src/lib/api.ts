@@ -323,9 +323,32 @@ export interface AutomationItem {
   updatedAt: string
 }
 
+export interface PlaygroundConfigPayload {
+  title?: string
+  executionMode: ExecutionMode
+  scriptContent?: string | null
+  promptTemplate?: string | null
+  timeoutSec?: number
+  aiProviderId?: string | null
+  aiModel?: string | null
+  aiOptions?: Record<string, unknown>
+  credentialIds?: string[]
+  tagFilters?: string[]
+  channelIds?: string[]
+  repositoryAccessMode?: RepositoryAccessMode
+  defaultRepositoryPermission?: RepositoryPermission
+  repositoryBindings?: AutomationRepositoryBinding[]
+  artifactsEnabled?: boolean
+  artifactsPublicByDefault?: boolean
+}
+
+export interface PlaygroundExecutePayload extends PlaygroundConfigPayload {
+  inputArgs?: Record<string, unknown>
+}
+
 export interface ExecutionSummary {
   id: string
-  automationId: string
+  automationId: string | null
   automationName: string
   automationSlug: string
   triggerType: string
@@ -344,9 +367,10 @@ export interface ExecutionSummary {
 export interface ArtifactSummary {
   id: string
   executionId: string
-  automationId: string
+  automationId: string | null
   automationName: string
   automationSlug: string
+  triggerType?: string | null
   executionStatus: ExecutionStatus | null
   executionCreatedAt: string | null
   filename: string
@@ -398,6 +422,7 @@ export interface PublicExecutionArtifactsResponse {
 
 export interface ExecutionDetail extends ExecutionSummary {
   inputArgs: Record<string, unknown>
+  playgroundConfig?: PlaygroundConfigPayload | null
   rawLogs: string
   aiResponse: string | null
   structuredOutput: Record<string, unknown> | null
@@ -407,7 +432,7 @@ export interface ExecutionDetail extends ExecutionSummary {
   artifacts?: Array<{
     id: string
     executionId: string
-    automationId: string
+    automationId: string | null
     filename: string
     title: string
     summary: string | null
@@ -758,6 +783,11 @@ export const api = {
     request<{ id: string; status: string }>(`/executions/${id}/cancel`, { method: 'POST' }),
   deleteExecution: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/executions/${id}`, { method: 'DELETE' }),
+  executePlayground: (payload: PlaygroundExecutePayload) =>
+    request<{ executionId: string; status: string }>('/executions/playground', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   redeliverExecution: (executionId: string, channelId: string) =>
     request<{
       id: string

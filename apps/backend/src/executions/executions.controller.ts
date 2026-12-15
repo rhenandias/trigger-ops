@@ -1,9 +1,11 @@
-import { Controller, Delete, Get, MessageEvent, Param, Post, Query, Sse } from '@nestjs/common';
+import { Body, Controller, Delete, Get, MessageEvent, Param, Post, Query, Sse } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Observable } from 'rxjs';
+import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { ChannelsService } from '../channels/channels.service';
-import { ExecutionStatus, TriggerType, UserRole } from '../database/entities';
+import { ExecutionStatus, TriggerType, User, UserRole } from '../database/entities';
+import { PlaygroundExecuteDto } from './dto/playground-execute.dto';
 import { ExecutionsService } from './executions.service';
 
 @ApiTags('Executions')
@@ -53,6 +55,16 @@ export class ExecutionsController {
       search,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
+  }
+
+  @Post('playground')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Executa uma configuração volátil de Playground (registra histórico e artefatos)' })
+  executePlayground(@Body() dto: PlaygroundExecuteDto, @CurrentUser() user?: User) {
+    return this.executionsService.executePlayground(
+      dto,
+      user?.email ?? user?.name ?? 'playground',
+    );
   }
 
   @Get(':id')

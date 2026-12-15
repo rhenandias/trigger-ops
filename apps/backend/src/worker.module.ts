@@ -8,7 +8,7 @@ import { ChannelsModule } from './channels/channels.module';
 import { CredentialsModule } from './credentials/credentials.module';
 import { CryptoModule } from './crypto/crypto.module';
 import { ALL_ENTITIES } from './database/data-source';
-import { Automation, CodeRepository, Credential, Execution, GitProvider } from './database/entities';
+import { AiProvider, Automation, CodeRepository, Credential, Execution, GitProvider, NotificationChannel } from './database/entities';
 import { ExecutionProcessor } from './executions/execution.processor';
 import { RepositoriesModule } from './repositories/repositories.module';
 import { REPOSITORY_OPS_QUEUE } from './repositories/repositories.service';
@@ -34,7 +34,15 @@ import { SettingsModule } from './settings/settings.module';
         synchronize: false,
       }),
     }),
-    TypeOrmModule.forFeature([Execution, Automation, Credential, CodeRepository, GitProvider]),
+    TypeOrmModule.forFeature([
+      Execution,
+      Automation,
+      AiProvider,
+      Credential,
+      CodeRepository,
+      GitProvider,
+      NotificationChannel,
+    ]),
     BullModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

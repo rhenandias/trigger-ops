@@ -1,10 +1,23 @@
-import { Injectable, MessageEvent, NotFoundException } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { BadRequestException, Injectable, MessageEvent, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { Observable } from 'rxjs';
 import { Repository } from 'typeorm';
-import { Execution, ExecutionArtifact, ExecutionStatus, TriggerType } from '../database/entities';
+import {
+  AiProvider,
+  Execution,
+  ExecutionArtifact,
+  ExecutionMode,
+  ExecutionStatus,
+  PlaygroundExecutionConfig,
+  RepositoryAccessMode,
+  RepositoryPermission,
+  TriggerType,
+} from '../database/entities';
+import { PlaygroundExecuteDto } from './dto/playground-execute.dto';
 
 export const EXEC_LOG_CHANNEL = (id: string) => `trg:exec:log:${id}`;
 export const EXEC_CANCEL_CHANNEL = (id: string) => `trg:exec:cancel:${id}`;
@@ -18,9 +31,108 @@ export class ExecutionsService {
     private readonly executionsRepo: Repository<Execution>,
     @InjectRepository(ExecutionArtifact)
     private readonly artifactsRepo: Repository<ExecutionArtifact>,
+    @InjectRepository(AiProvider)
+    private readonly aiProvidersRepo: Repository<AiProvider>,
+    @InjectQueue('automation-executions')
+    private readonly execQueue: Queue,
     private readonly configService: ConfigService,
   ) {
     this.redisPub = this.createRedisClient();
+  }
+
+  private resolveDisplayName(exec: Execution): string {
+    if (exec.automation?.name) {
+      return exec.automation.name;
+    }
+    if (exec.triggerType === TriggerType.PLAYGROUND) {
+      return exec.playgroundConfig?.title?.trim() || 'Playground';
+    }
+    return 'Automação removida';
+  }
+
+  private resolveDisplaySlug(exec: Execution): string {
+    if (exec.automation?.slug) {
+      return exec.automation.slug;
+    }
+    if (exec.triggerType === TriggerType.PLAYGROUND) {
+      return 'playground';
+    }
+    return '';
+  }
+
+  async executePlayground(dto: PlaygroundExecuteDto, triggeredBy?: string) {
+    const mode = dto.executionMode ?? ExecutionMode.AI_PROMPT;
+
+    if (mode === ExecutionMode.SCRIPT_ONLY || mode === ExecutionMode.HYBRID_SCRIPT_THEN_AI) {
+      if (!dto.scriptContent?.trim()) {
+        throw new BadRequestException('Informe o conteúdo do script Bash para o modo selecionado.');
+      }
+    }
+
+    let provider: AiProvider | null = null;
+    if (mode === ExecutionMode.AI_PROMPT || mode === ExecutionMode.HYBRID_SCRIPT_THEN_AI) {
+      if (!dto.aiProviderId) {
+        throw new BadRequestException('Selecione um provedor de IA para executar o prompt.');
+      }
+      if (!dto.promptTemplate?.trim()) {
+        throw new BadRequestException('Informe o prompt antes de executar no Playground.');
+      }
+      provider = await this.aiProvidersRepo.findOne({ where: { id: dto.aiProviderId } });
+      if (!provider) {
+        throw new BadRequestException('Provedor de IA selecionado não foi encontrado.');
+      }
+      if (!provider.isEnabled) {
+        throw new BadRequestException(`O provedor "${provider.name}" está desabilitado.`);
+      }
+    }
+
+    const artifactsEnabled = Boolean(dto.artifactsEnabled);
+    const playgroundConfig: PlaygroundExecutionConfig = {
+      title: dto.title?.trim() || undefined,
+      executionMode: mode,
+      scriptContent: dto.scriptContent ?? null,
+      promptTemplate: dto.promptTemplate ?? null,
+      timeoutSec: dto.timeoutSec ?? 300,
+      aiProviderId: provider ? provider.id : null,
+      aiModel: dto.aiModel?.trim() || null,
+      aiOptions: dto.aiOptions ?? {},
+      credentialIds: dto.credentialIds ?? [],
+      tagFilters: dto.tagFilters ?? [],
+      channelIds: dto.channelIds ?? [],
+      repositoryAccessMode: dto.repositoryAccessMode ?? RepositoryAccessMode.NONE,
+      defaultRepositoryPermission:
+        dto.defaultRepositoryPermission ?? RepositoryPermission.READ_ONLY,
+      repositoryBindings: dto.repositoryBindings ?? [],
+      artifactsEnabled,
+      artifactsPublicByDefault: Boolean(artifactsEnabled && dto.artifactsPublicByDefault),
+    };
+
+    const exec = this.executionsRepo.create({
+      automationId: null,
+      triggerType: TriggerType.PLAYGROUND,
+      triggeredBy: triggeredBy || 'playground',
+      status: ExecutionStatus.QUEUED,
+      inputArgs: dto.inputArgs ?? {},
+      playgroundConfig,
+      aiProviderUsed: provider?.slug ?? null,
+      aiModelUsed: playgroundConfig.aiModel || provider?.defaultModel || null,
+      rawLogs: '',
+    });
+
+    const saved = await this.executionsRepo.save(exec);
+    await this.execQueue.add(
+      'run-execution',
+      { executionId: saved.id },
+      {
+        removeOnComplete: 500,
+        removeOnFail: 500,
+      },
+    );
+
+    return {
+      executionId: saved.id,
+      status: saved.status,
+    };
   }
 
   private createRedisClient(): Redis {
@@ -45,7 +157,11 @@ export class ExecutionsService {
       .orderBy('exec.createdAt', 'DESC')
       .take(Math.min(filters?.limit || 100, 300));
 
-    if (filters?.automationId) {
+    if (filters?.automationId === '__PLAYGROUND__') {
+      qb.andWhere('exec.triggerType = :playgroundTrigger', {
+        playgroundTrigger: TriggerType.PLAYGROUND,
+      });
+    } else if (filters?.automationId) {
       qb.andWhere('exec.automationId = :automationId', { automationId: filters.automationId });
     }
     if (filters?.status) {
@@ -71,7 +187,7 @@ export class ExecutionsService {
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim().toLowerCase()}%`;
       qb.andWhere(
-        '(LOWER(automation.name) LIKE :q OR LOWER(automation.slug) LIKE :q OR LOWER(CAST(exec.id AS text)) LIKE :q)',
+        `(LOWER(COALESCE(automation.name, '')) LIKE :q OR LOWER(COALESCE(automation.slug, '')) LIKE :q OR LOWER(COALESCE(exec.playground_config->>'title', '')) LIKE :q OR (exec.trigger_type = 'PLAYGROUND' AND 'playground' LIKE :q) OR LOWER(CAST(exec.id AS text)) LIKE :q)`,
         { q },
       );
     }
@@ -97,8 +213,8 @@ export class ExecutionsService {
     return rows.map((e) => ({
       id: e.id,
       automationId: e.automationId,
-      automationName: e.automation?.name ?? 'Automação removida',
-      automationSlug: e.automation?.slug ?? '',
+      automationName: this.resolveDisplayName(e),
+      automationSlug: this.resolveDisplaySlug(e),
       triggerType: e.triggerType,
       triggeredBy: e.triggeredBy,
       status: e.status,
@@ -143,12 +259,13 @@ export class ExecutionsService {
     return {
       id: exec.id,
       automationId: exec.automationId,
-      automationName: exec.automation?.name ?? 'Automação removida',
-      automationSlug: exec.automation?.slug ?? '',
+      automationName: this.resolveDisplayName(exec),
+      automationSlug: this.resolveDisplaySlug(exec),
       triggerType: exec.triggerType,
       triggeredBy: exec.triggeredBy,
       status: exec.status,
       inputArgs: exec.inputArgs,
+      playgroundConfig: exec.playgroundConfig ?? null,
       aiProviderUsed: exec.aiProviderUsed,
       aiModelUsed: exec.aiModelUsed,
       rawLogs: exec.rawLogs,

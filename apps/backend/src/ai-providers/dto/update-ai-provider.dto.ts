@@ -53,7 +53,7 @@ export class CreateApiAiProviderDto {
   @MaxLength(512)
   baseUrl?: string;
 
-  @ApiPropertyOptional({ example: 'gpt-5' })
+  @ApiPropertyOptional({ example: 'gpt-6.2-sol' })
   @IsOptional()
   @IsString()
   @MaxLength(120)

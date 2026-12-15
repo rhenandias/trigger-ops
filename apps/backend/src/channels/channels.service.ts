@@ -9,7 +9,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CryptoService } from '../crypto/crypto.service';
 import {
-  Automation,
   ChannelDispatchCondition,
   DeliveryStatus,
   Execution,
@@ -17,7 +16,17 @@ import {
   ExecutionDelivery,
   ExecutionStatus,
   NotificationChannel,
+  TriggerType,
 } from '../database/entities';
+
+export interface ChannelDeliveryTarget {
+  name: string;
+  slug: string;
+  channels?: Array<{
+    channel: NotificationChannel;
+    condition: ChannelDispatchCondition;
+  }>;
+}
 import {
   getChannelAdapter,
   NotificationArtifactLink,
@@ -228,7 +237,7 @@ export class ChannelsService {
 
   async deliverToSingleChannel(
     execution: Execution,
-    automation: Automation,
+    automation: ChannelDeliveryTarget,
     channel: NotificationChannel,
     onLogLine?: (line: string) => void,
     artifactsOverride?: ExecutionArtifact[],
@@ -293,7 +302,7 @@ export class ChannelsService {
 
   async deliverForExecution(
     execution: Execution,
-    automation: Automation,
+    automation: ChannelDeliveryTarget,
     onLogLine?: (line: string) => void,
     artifactsOverride?: ExecutionArtifact[],
     options?: { skipAll?: boolean; skipReason?: string },
@@ -351,7 +360,7 @@ export class ChannelsService {
       where: { id: executionId },
       relations: ['automation'],
     });
-    if (!execution || !execution.automation) {
+    if (!execution) {
       throw new NotFoundException('Execução não encontrada.');
     }
 
@@ -360,7 +369,17 @@ export class ChannelsService {
       throw new NotFoundException('Canal de notificação não encontrado.');
     }
 
-    const delivery = await this.deliverToSingleChannel(execution, execution.automation, channel);
+    const target: ChannelDeliveryTarget = execution.automation
+      ? execution.automation
+      : {
+          name:
+            execution.triggerType === TriggerType.PLAYGROUND
+              ? execution.playgroundConfig?.title?.trim() || 'Playground'
+              : 'Automação removida',
+          slug: execution.triggerType === TriggerType.PLAYGROUND ? 'playground' : '',
+        };
+
+    const delivery = await this.deliverToSingleChannel(execution, target, channel);
     return {
       id: delivery.id,
       channelId: channel.id,

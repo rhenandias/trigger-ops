@@ -23,6 +23,7 @@ import { AddN8nAndDatadogCredentialTypes1700000000008 } from './database/migrati
 import { AddGrafanaCredentialType1700000000009 } from './database/migrations/1700000000009-AddGrafanaCredentialType';
 import { AddClaudeApiProviderDriver1700000000010 } from './database/migrations/1700000000010-AddClaudeApiProviderDriver';
 import { AddDeepSeekApiProviderDriver1700000000011 } from './database/migrations/1700000000011-AddDeepSeekApiProviderDriver';
+import { AddPlaygroundExecutions1700000000012 } from './database/migrations/1700000000012-AddPlaygroundExecutions';
 import { ExecutionsModule } from './executions/executions.module';
 import { HealthModule } from './health/health.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -59,6 +60,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
           AddGrafanaCredentialType1700000000009,
           AddClaudeApiProviderDriver1700000000010,
           AddDeepSeekApiProviderDriver1700000000011,
+          AddPlaygroundExecutions1700000000012,
         ],
         migrationsRun: true,
         synchronize: false,

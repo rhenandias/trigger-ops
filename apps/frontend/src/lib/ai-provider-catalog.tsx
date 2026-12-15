@@ -68,13 +68,13 @@ export const API_PROVIDER_CATALOG_LIST: ApiProviderCatalogMeta[] = [
     shortLabel: 'Google Gemini',
     category: 'Google AI',
     summary:
-      'Conecte modelos Gemini 2.5 Pro, Flash e gerações mais recentes usando uma chave do Google AI Studio, com suporte a ferramentas locais e raciocínio configurável.',
+      'Conecte-se à API do Google Gemini com uma chave do Google AI Studio. Descoberta automática de modelos disponíveis, suporte a ferramentas locais e raciocínio configurável.',
     docsUrl: 'https://aistudio.google.com/apikey',
     docsLabel: 'Obter chave no AI Studio',
     apiKeyPlaceholder: 'AIzaSy...',
     baseUrlPlaceholder: 'https://generativelanguage.googleapis.com/v1beta (opcional)',
     defaultNameExample: 'Gemini — Projeto Principal',
-    keywords: ['google', 'gemini', 'ai studio', 'flash', 'pro', 'api'],
+    keywords: ['google', 'gemini', 'ai studio', 'api', 'ia'],
     iconBgClass: 'bg-sky-50/70 dark:bg-sky-950/30',
     renderLogo: (className = 'size-6') => (
       <ProviderImageLogo src={googleGeminiLogo} className={className} />
@@ -86,13 +86,13 @@ export const API_PROVIDER_CATALOG_LIST: ApiProviderCatalogMeta[] = [
     shortLabel: 'Anthropic Claude',
     category: 'Anthropic',
     summary:
-      'Conecte modelos Claude Sonnet, Opus e Haiku diretamente pela Messages API da Anthropic, com suporte a extended thinking e execução de ferramentas locais.',
+      'Conecte-se diretamente à API da Anthropic com suporte a raciocínio avançado, descoberta automática de modelos e execução de ferramentas locais.',
     docsUrl: 'https://console.anthropic.com/settings/keys',
     docsLabel: 'Obter chave na Anthropic',
     apiKeyPlaceholder: 'sk-ant-api03-...',
     baseUrlPlaceholder: 'https://api.anthropic.com/v1 (opcional)',
     defaultNameExample: 'Claude — Projeto Principal',
-    keywords: ['anthropic', 'claude', 'sonnet', 'opus', 'haiku', 'api'],
+    keywords: ['anthropic', 'claude', 'api', 'ia'],
     iconBgClass: 'bg-orange-50/70 dark:bg-orange-950/30',
     renderLogo: (className = 'size-6') => (
       <ProviderImageLogo src={claudeAiLogo} className={className} />
@@ -104,13 +104,13 @@ export const API_PROVIDER_CATALOG_LIST: ApiProviderCatalogMeta[] = [
     shortLabel: 'OpenAI',
     category: 'OpenAI',
     summary:
-      'Conecte modelos GPT-5, GPT-4.1 e linha o3/o4 diretamente pela API da OpenAI (ou gateway compatível via Base URL), com suporte a reasoning effort e ferramentas.',
+      'Conecte-se à API da OpenAI ou a gateways compatíveis via Base URL. Suporte a descoberta automática de modelos, controle de raciocínio e ferramentas locais.',
     docsUrl: 'https://platform.openai.com/api-keys',
     docsLabel: 'Obter chave na OpenAI',
     apiKeyPlaceholder: 'sk-proj-...',
     baseUrlPlaceholder: 'https://api.openai.com/v1 (opcional)',
     defaultNameExample: 'OpenAI — Projeto Principal',
-    keywords: ['openai', 'gpt', 'gpt-5', 'gpt-4', 'o3', 'chatgpt', 'api'],
+    keywords: ['openai', 'gpt', 'chatgpt', 'api', 'gateway', 'ia'],
     iconBgClass: 'bg-zinc-100 dark:bg-zinc-800/80',
     renderLogo: (className = 'size-6') => (
       <ProviderImageLogo
@@ -126,13 +126,13 @@ export const API_PROVIDER_CATALOG_LIST: ApiProviderCatalogMeta[] = [
     shortLabel: 'DeepSeek',
     category: 'DeepSeek',
     summary:
-      'Conecte modelos DeepSeek Chat (V3) e DeepSeek Reasoner (R1) diretamente pela API da DeepSeek, com suporte a ferramentas locais, raciocínio e cache de contexto.',
+      'Conecte-se diretamente à API da DeepSeek para executar automações com raciocínio configurável, ferramentas locais e descoberta automática de modelos.',
     docsUrl: 'https://platform.deepseek.com/api_keys',
     docsLabel: 'Obter chave na DeepSeek',
     apiKeyPlaceholder: 'sk-...',
     baseUrlPlaceholder: 'https://api.deepseek.com/v1 (opcional)',
     defaultNameExample: 'DeepSeek — Projeto Principal',
-    keywords: ['deepseek', 'v3', 'r1', 'reasoner', 'chat', 'api'],
+    keywords: ['deepseek', 'api', 'raciocinio', 'ia'],
     iconBgClass: 'bg-indigo-50/70 dark:bg-indigo-950/30',
     renderLogo: (className = 'size-6') => (
       <ProviderImageLogo src={deepseekLogo} className={className} />

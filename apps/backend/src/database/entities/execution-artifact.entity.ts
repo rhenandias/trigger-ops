@@ -26,12 +26,12 @@ export class ExecutionArtifact {
   execution: Execution;
 
   @Index('IDX_execution_artifacts_automation_id')
-  @Column({ name: 'automation_id', type: 'uuid' })
-  automationId: string;
+  @Column({ name: 'automation_id', type: 'uuid', nullable: true })
+  automationId: string | null;
 
-  @ManyToOne(() => Automation, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Automation, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'automation_id' })
-  automation: Automation;
+  automation: Automation | null;
 
   @Column({ length: 180 })
   filename: string;

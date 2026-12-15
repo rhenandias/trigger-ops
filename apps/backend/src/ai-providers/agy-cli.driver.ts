@@ -288,6 +288,15 @@ export class AgyCliDriver implements IAiProviderDriver {
     if (req.settings?.sandbox === true) {
       args.push('--sandbox');
     }
+    const permissionsAllow = Array.isArray(req.settings?.permissionsAllow)
+      ? (req.settings.permissionsAllow as string[]).filter((r) => typeof r === 'string' && r.trim())
+      : [];
+    const permissionsDeny = Array.isArray(req.settings?.permissionsDeny)
+      ? (req.settings.permissionsDeny as string[]).filter((r) => typeof r === 'string' && r.trim())
+      : [];
+    if (permissionsAllow.length === 0 && permissionsDeny.length === 0) {
+      args.push('--dangerously-skip-permissions');
+    }
     const modelAlreadyHasEffort =
       typeof req.model === 'string' && /-(low|medium|high|xhigh|max)$/i.test(req.model);
     if (!modelAlreadyHasEffort && req.settings?.effort && typeof req.settings.effort === 'string') {
@@ -423,14 +432,21 @@ export class AgyCliDriver implements IAiProviderDriver {
         }
         const errOutput = errLines.join('\n').trim();
         const combinedResponse = (finalResponse || streamedResponse).trim();
+        const permissionBlocked =
+          !combinedResponse && /no output produced\s*[—-]\s*a tool required/i.test(errOutput);
+        if (permissionBlocked && finalStatus === 'SUCCESS') {
+          finalStatus = 'ERROR';
+        }
         resolve({
           status: finalStatus,
           responseText:
             combinedResponse ||
-            (exitCode === 0 ? 'Execução concluída.' : errOutput || 'Falha na execução do agy.'),
+            (finalStatus === 'SUCCESS'
+              ? 'Execução concluída.'
+              : errOutput || 'Falha na execução do agy.'),
           structuredOutput,
           tokenUsage,
-          exitCode,
+          exitCode: permissionBlocked && exitCode === 0 ? 1 : exitCode,
         });
       });
     });

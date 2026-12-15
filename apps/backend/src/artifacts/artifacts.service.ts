@@ -5,7 +5,7 @@ import { randomBytes } from 'crypto';
 import { lstat, readdir, readFile } from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
-import { Automation, Execution, ExecutionArtifact } from '../database/entities';
+import { Execution, ExecutionArtifact, TriggerType } from '../database/entities';
 import { CreateManualArtifactDto } from './dto/artifact.dto';
 
 const MAX_ARTIFACT_FILES = 20;
@@ -91,13 +91,35 @@ export class ArtifactsService {
     return `${this.getAppUrl()}/p/executions/${publicArtifactsToken}/artifacts`;
   }
 
+  private resolveOriginName(
+    automation: { name?: string | null } | null | undefined,
+    execution: Execution | null | undefined,
+    fallback = 'Automação removida',
+  ): string {
+    if (automation?.name) return automation.name;
+    if (execution?.triggerType === TriggerType.PLAYGROUND) {
+      return execution.playgroundConfig?.title?.trim() || 'Playground';
+    }
+    return fallback;
+  }
+
+  private resolveOriginSlug(
+    automation: { slug?: string | null } | null | undefined,
+    execution: Execution | null | undefined,
+  ): string {
+    if (automation?.slug) return automation.slug;
+    if (execution?.triggerType === TriggerType.PLAYGROUND) return 'playground';
+    return '';
+  }
+
   private serializeSummary(artifact: ExecutionArtifact) {
     return {
       id: artifact.id,
       executionId: artifact.executionId,
       automationId: artifact.automationId,
-      automationName: artifact.automation?.name ?? 'Automação removida',
-      automationSlug: artifact.automation?.slug ?? '',
+      automationName: this.resolveOriginName(artifact.automation, artifact.execution),
+      automationSlug: this.resolveOriginSlug(artifact.automation, artifact.execution),
+      triggerType: artifact.execution?.triggerType ?? null,
       executionStatus: artifact.execution?.status ?? null,
       executionCreatedAt: artifact.execution?.createdAt ?? null,
       filename: artifact.filename,
@@ -134,7 +156,11 @@ export class ArtifactsService {
       .orderBy('artifact.createdAt', 'DESC')
       .take(Math.min(filters?.limit || 100, 300));
 
-    if (filters?.automationId) {
+    if (filters?.automationId === '__PLAYGROUND__') {
+      qb.andWhere('execution.triggerType = :playgroundTrigger', {
+        playgroundTrigger: TriggerType.PLAYGROUND,
+      });
+    } else if (filters?.automationId) {
       qb.andWhere('artifact.automationId = :automationId', {
         automationId: filters.automationId,
       });
@@ -150,7 +176,7 @@ export class ArtifactsService {
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim().toLowerCase()}%`;
       qb.andWhere(
-        '(LOWER(artifact.title) LIKE :q OR LOWER(artifact.filename) LIKE :q OR LOWER(automation.name) LIKE :q OR LOWER(automation.slug) LIKE :q)',
+        `(LOWER(artifact.title) LIKE :q OR LOWER(artifact.filename) LIKE :q OR LOWER(COALESCE(automation.name, '')) LIKE :q OR LOWER(COALESCE(automation.slug, '')) LIKE :q OR LOWER(COALESCE(execution.playground_config->>'title', '')) LIKE :q OR (execution.trigger_type = 'PLAYGROUND' AND 'playground' LIKE :q))`,
         { q },
       );
     }
@@ -322,7 +348,7 @@ export class ArtifactsService {
       mimeType: artifact.mimeType,
       sizeBytes: artifact.sizeBytes,
       createdAt: artifact.createdAt,
-      automationName: artifact.automation?.name ?? 'Trigger Ops',
+      automationName: this.resolveOriginName(artifact.automation, artifact.execution, 'Trigger Ops'),
       executionStatus: artifact.execution?.status ?? null,
       executionDate: artifact.execution?.finishedAt ?? artifact.execution?.createdAt ?? artifact.createdAt,
     };
@@ -347,7 +373,7 @@ export class ArtifactsService {
     }
 
     return {
-      automationName: execution.automation?.name ?? 'Trigger Ops',
+      automationName: this.resolveOriginName(execution.automation, execution, 'Trigger Ops'),
       executionStatus: execution.status,
       executionDate: execution.finishedAt ?? execution.createdAt,
       artifacts: artifacts.map((a) => ({
@@ -398,7 +424,7 @@ export class ArtifactsService {
   async collectFromDirectory(params: {
     dir: string;
     execution: Execution;
-    automation: Automation;
+    automation: { id: string | null; artifactsPublicByDefault?: boolean };
     sanitize: (raw: string) => string;
     onLogLine?: (line: string) => void;
   }): Promise<ExecutionArtifact[]> {
@@ -437,7 +463,7 @@ export class ArtifactsService {
 
         const entity = this.artifactsRepo.create({
           executionId: execution.id,
-          automationId: automation.id,
+          automationId: automation.id ?? null,
           filename: relativeName,
           title: sanitize(parsed.title),
           summary: parsed.summary ? sanitize(parsed.summary) : null,
