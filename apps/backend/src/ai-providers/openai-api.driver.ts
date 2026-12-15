@@ -1,4 +1,4 @@
-import { createOpenAI } from '@ai-sdk/openai';
+import { createOpenAI, openaiModelCapabilities } from '@ai-sdk/openai';
 import { Injectable } from '@nestjs/common';
 import {
   AiExecutionRequest,
@@ -13,39 +13,53 @@ import { runApiAgent } from './api-runtime/api-agent.runner';
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 
-const OPENAI_REASONING_EFFORTS: AiModelEffortInfo[] = [
-  { effort: 'low', description: 'Rápido e econômico' },
-  { effort: 'medium', description: 'Equilibrado (padrão)' },
-  { effort: 'high', description: 'Raciocínio aprofundado' },
-  { effort: 'xhigh', description: 'Máximo esforço disponível' },
-];
+const EFFORT_DESCRIPTIONS: Record<string, string> = {
+  low: 'Rápido e econômico',
+  medium: 'Equilibrado (padrão)',
+  high: 'Raciocínio aprofundado',
+  xhigh: 'Esforço muito alto para análises complexas',
+  max: 'Máximo esforço disponível',
+};
+
+const OPENAI_FULL_EFFORTS: AiModelEffortInfo[] = ['low', 'medium', 'high', 'xhigh', 'max'].map(
+  (effort) => ({ effort, description: EFFORT_DESCRIPTIONS[effort] }),
+);
 
 const FALLBACK_MODELS: AiModelInfo[] = [
   {
-    slug: 'gpt-5',
-    displayName: 'GPT-5',
-    description: 'Modelo principal da OpenAI para raciocínio e automações complexas.',
+    slug: 'gpt-6.3-astra',
+    displayName: 'GPT-6.3 Astra',
+    description: 'Modelo flagship da OpenAI para raciocínio avançado, código e agentes complexos.',
     defaultEffort: 'medium',
-    supportedEfforts: OPENAI_REASONING_EFFORTS,
+    supportedEfforts: OPENAI_FULL_EFFORTS,
   },
   {
-    slug: 'gpt-5-mini',
-    displayName: 'GPT-5 Mini',
-    description: 'Rápido e econômico com suporte a raciocínio.',
+    slug: 'gpt-6.2-sol',
+    displayName: 'GPT-6.2 Sol',
+    description: 'Equilíbrio ideal entre inteligência, velocidade e custo para produção.',
     defaultEffort: 'medium',
-    supportedEfforts: OPENAI_REASONING_EFFORTS,
+    supportedEfforts: OPENAI_FULL_EFFORTS,
   },
   {
-    slug: 'gpt-4.1',
-    displayName: 'GPT-4.1',
-    description: 'Alta precisão para seguimento de instruções e ferramentas.',
+    slug: 'gpt-6.1-terra',
+    displayName: 'GPT-6.1 Terra',
+    description: 'Rápido e eficiente para automações e raciocínio cotidiano.',
+    defaultEffort: 'medium',
+    supportedEfforts: OPENAI_FULL_EFFORTS,
   },
   {
-    slug: 'o3',
-    displayName: 'o3',
-    description: 'Modelo especializado em raciocínio técnico profundo.',
+    slug: 'gpt-6-luna',
+    displayName: 'GPT-6 Luna',
+    description: 'Alta eficiência e baixo custo para tarefas de alto volume.',
+    defaultEffort: 'low',
+    supportedEfforts: OPENAI_FULL_EFFORTS,
+  },
+  {
+    slug: 'gpt-5.6',
+    displayName: 'GPT-5.6',
+    description: 'Geração anterior estável com suporte completo a raciocínio e ferramentas.',
     defaultEffort: 'medium',
-    supportedEfforts: OPENAI_REASONING_EFFORTS,
+    supportedEfforts: OPENAI_FULL_EFFORTS,
   },
 ];
 
@@ -59,39 +73,69 @@ function normalizeBaseUrl(raw?: string): string {
   return trimmed || DEFAULT_BASE_URL;
 }
 
-function isReasoningModel(modelSlug: string): boolean {
+function getModelReasoningEfforts(modelSlug: string): string[] {
+  const caps = openaiModelCapabilities(modelSlug);
+  const reasoning = caps?.endpoints?.responses?.capabilities?.reasoning;
+
+  if (reasoning?.support === false) return [];
+  if (reasoning?.support === true) {
+    const rawEfforts = Array.isArray(reasoning.efforts) ? reasoning.efforts : [];
+    const usable = rawEfforts.filter((e) => e in EFFORT_DESCRIPTIONS);
+    if (usable.length > 0) return usable;
+    return ['low', 'medium', 'high'];
+  }
+
   const lower = modelSlug.toLowerCase();
-  return /^(gpt-5|o1|o3|o4)/.test(lower);
+  if (/^gpt-(?:[6-9]|[1-9]\d+|5\.6)/.test(lower)) {
+    return ['low', 'medium', 'high', 'xhigh', 'max'];
+  }
+  if (/^(gpt-5|o[1-9])/.test(lower)) {
+    return ['low', 'medium', 'high'];
+  }
+  return [];
 }
 
 function isSupportedChatModel(id: string): boolean {
   const lower = id.toLowerCase();
-  if (!/^(gpt-5|gpt-4\.1|gpt-4o|o1|o3|o4)/.test(lower)) return false;
   if (
-    /audio|realtime|transcribe|tts|image|search|embedding|moderation|instruct|whisper|dall-e|codex-mini/i.test(
+    /audio|realtime|transcribe|tts|image|search|embedding|moderation|instruct|whisper|dall-e|codex-mini|live|sora|video/i.test(
       lower,
     )
   ) {
     return false;
   }
-  return true;
+
+  const caps = openaiModelCapabilities(id);
+  if (caps?.endpoints?.responses || caps?.endpoints?.chat) {
+    return true;
+  }
+
+  // Aceita GPT-4.1, GPT-4o, GPT-5+, GPT-6+ (e futuras gerações) e família o1/o3/o4+
+  return /^(gpt-(?:[5-9]|[1-9]\d+)|gpt-4\.1|gpt-4o|o[1-9])/.test(lower);
 }
 
 function buildOpenAiProviderOptions(modelSlug: string, effort?: string) {
-  if (!isReasoningModel(modelSlug)) return undefined;
+  const supported = getModelReasoningEfforts(modelSlug);
+  if (supported.length === 0) return undefined;
 
   const normalized = (effort || 'medium').toLowerCase();
-  const effortMap: Record<string, string> = {
-    low: 'low',
-    medium: 'medium',
-    high: 'high',
-    xhigh: 'high',
-    max: 'high',
-  };
+  let resolved = normalized;
+
+  if (!supported.includes(resolved)) {
+    if (resolved === 'max' && supported.includes('xhigh')) {
+      resolved = 'xhigh';
+    } else if ((resolved === 'max' || resolved === 'xhigh') && supported.includes('high')) {
+      resolved = 'high';
+    } else if (supported.includes('medium')) {
+      resolved = 'medium';
+    } else {
+      resolved = supported[0];
+    }
+  }
 
   return {
     openai: {
-      reasoningEffort: effortMap[normalized] || 'medium',
+      reasoningEffort: resolved,
     },
   };
 }
@@ -179,15 +223,25 @@ export class OpenAiApiDriver implements IAiProviderDriver {
 
       const filtered = res.models
         .filter((m) => Boolean(m.id && isSupportedChatModel(m.id)))
-        .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
+        .sort((a, b) => {
+          const createdDiff = (b.created ?? 0) - (a.created ?? 0);
+          if (createdDiff !== 0) return createdDiff;
+          return (b.id || '').localeCompare(a.id || '', undefined, { numeric: true });
+        })
         .map((m): AiModelInfo => {
           const slug = m.id!;
-          const reasoning = isReasoningModel(slug);
+          const efforts = getModelReasoningEfforts(slug);
           return {
             slug,
             displayName: slug,
-            ...(reasoning
-              ? { defaultEffort: 'medium', supportedEfforts: OPENAI_REASONING_EFFORTS }
+            ...(efforts.length > 0
+              ? {
+                  defaultEffort: efforts.includes('medium') ? 'medium' : efforts[0],
+                  supportedEfforts: efforts.map((effort) => ({
+                    effort,
+                    description: EFFORT_DESCRIPTIONS[effort],
+                  })),
+                }
               : {}),
           };
         });
