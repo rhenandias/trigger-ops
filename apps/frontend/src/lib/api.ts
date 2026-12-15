@@ -233,6 +233,8 @@ export interface NotificationChannelItem {
 }
 
 export type CliTerminalAction = 'install' | 'update' | 'login'
+export type AiProviderConnectionType = 'CLI' | 'API'
+export type ApiAiProviderDriver = 'GEMINI_API' | 'CLAUDE_API' | 'OPENAI_API' | 'DEEPSEEK_API'
 
 export interface AiProviderStatus {
   installed: boolean
@@ -255,11 +257,15 @@ export interface AiProviderItem {
   slug: string
   name: string
   driver: string
+  connectionType?: AiProviderConnectionType
   isEnabled: boolean
   defaultModel: string | null
   availableModels: string[]
   modelCatalog?: AiModelInfo[]
   settings: Record<string, unknown>
+  hasApiKey?: boolean
+  apiKeyHint?: string | null
+  baseUrl?: string | null
   updatedAt: string
   status?: AiProviderStatus
 }
@@ -562,6 +568,23 @@ export const api = {
 
   // AI Providers
   listAiProviders: () => request<AiProviderItem[]>('/ai-providers'),
+  createApiAiProvider: (payload: {
+    name: string
+    slug?: string
+    driver: ApiAiProviderDriver
+    apiKey: string
+    baseUrl?: string
+    defaultModel?: string
+    settings?: Record<string, unknown>
+  }) =>
+    request<AiProviderItem>('/ai-providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAiProvider: (slug: string) =>
+    request<{ deleted: boolean; slug: string }>(`/ai-providers/${slug}`, {
+      method: 'DELETE',
+    }),
   scanAiProviders: () => request<AiProviderItem[]>('/ai-providers/scan', { method: 'POST' }),
   getAiProviderStatus: (slug: string) => request<AiProviderStatus>(`/ai-providers/${slug}/status`),
   discoverAiModels: (slug: string) =>

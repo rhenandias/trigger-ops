@@ -11,7 +11,26 @@ export enum AiProviderDriver {
   CLAUDE_CLI = 'CLAUDE_CLI',
   CODEX_CLI = 'CODEX_CLI',
   GEMINI_API = 'GEMINI_API',
+  CLAUDE_API = 'CLAUDE_API',
   OPENAI_API = 'OPENAI_API',
+  DEEPSEEK_API = 'DEEPSEEK_API',
+}
+
+export type AiProviderConnectionType = 'CLI' | 'API';
+
+export const API_PROVIDER_DRIVERS: ReadonlySet<AiProviderDriver> = new Set([
+  AiProviderDriver.GEMINI_API,
+  AiProviderDriver.CLAUDE_API,
+  AiProviderDriver.OPENAI_API,
+  AiProviderDriver.DEEPSEEK_API,
+]);
+
+export function isApiProviderDriver(driver: AiProviderDriver): boolean {
+  return API_PROVIDER_DRIVERS.has(driver);
+}
+
+export function getProviderConnectionType(driver: AiProviderDriver): AiProviderConnectionType {
+  return isApiProviderDriver(driver) ? 'API' : 'CLI';
 }
 
 @Entity('ai_providers')
