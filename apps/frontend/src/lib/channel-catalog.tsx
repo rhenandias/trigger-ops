@@ -20,7 +20,7 @@ export const CHANNEL_CATALOG_MAP: Record<NotificationChannelType, ChannelCatalog
     type: 'MS_TEAMS',
     category: 'Mensageria',
     summary:
-      'Envie notificações ricas com Adaptive Cards ou payloads customizados para chats e canais do Microsoft Teams via Power Automate / Fluxos de Trabalho.',
+      'Envie notificações estruturadas e alertas diretamente para chats e canais do Microsoft Teams por meio de fluxos de trabalho ou webhooks.',
     docsUrl:
       'https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook',
     docsLabel: 'Docs MS Teams',
@@ -39,7 +39,7 @@ export const CHANNEL_CATALOG_MAP: Record<NotificationChannelType, ChannelCatalog
     type: 'GENERIC_WEBHOOK',
     category: 'Integração HTTP',
     summary:
-      'Dispare requisições HTTP POST com payload JSON estruturado e headers customizados para qualquer API, orquestrador externo, Slack, Discord ou sistema interno.',
+      'Dispare requisições HTTP POST com payload JSON e cabeçalhos customizados para qualquer API, orquestrador externo ou plataforma de mensageria.',
     nativeTag: 'HTTP POST',
     keywords: ['webhook', 'http', 'post', 'json', 'api', 'endpoint', 'rest', 'custom'],
     iconBgClass: 'bg-sky-50/70 text-sky-600 dark:bg-sky-950/30 dark:text-sky-400',
@@ -54,7 +54,7 @@ export const CHANNEL_CATALOG_MAP: Record<NotificationChannelType, ChannelCatalog
     type: 'SMTP',
     category: 'E-mail',
     summary:
-      'Envie relatórios e alertas diretamente para caixas de entrada via servidor SMTP com suporte a SSL/TLS, STARTTLS, múltiplos destinatários e prefixo de assunto.',
+      'Envie relatórios e alertas por e-mail através de um servidor SMTP, com suporte a criptografia TLS/STARTTLS e múltiplos destinatários.',
     nativeTag: 'Protocolo SMTP',
     keywords: ['email', 'e-mail', 'smtp', 'correio', 'tls', 'starttls', 'relatorio'],
     iconBgClass: 'bg-amber-50/70 text-amber-600 dark:bg-amber-950/30 dark:text-amber-400',

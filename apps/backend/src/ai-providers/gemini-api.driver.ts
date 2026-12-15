@@ -1,4 +1,4 @@
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createGoogleGenerativeAI, googleModelCapabilities } from '@ai-sdk/google';
 import { Injectable } from '@nestjs/common';
 import {
   AiExecutionRequest,
@@ -12,35 +12,69 @@ import {
 import { runApiAgent } from './api-runtime/api-agent.runner';
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const MAX_MODEL_PAGES = 10;
 
-const GEMINI_EFFORTS: AiModelEffortInfo[] = [
-  { effort: 'low', description: 'Rápido e econômico' },
-  { effort: 'medium', description: 'Equilibrado (padrão)' },
-  { effort: 'high', description: 'Raciocínio aprofundado' },
-  { effort: 'xhigh', description: 'Máximo orçamento de raciocínio' },
-];
+const EFFORT_DESCRIPTIONS: Record<string, string> = {
+  low: 'Rápido e econômico',
+  medium: 'Equilibrado (padrão)',
+  high: 'Raciocínio aprofundado',
+  xhigh: 'Máximo nível/orçamento de raciocínio',
+};
+
+const GEMINI_3_EFFORTS: AiModelEffortInfo[] = ['low', 'medium', 'high'].map((effort) => ({
+  effort,
+  description: EFFORT_DESCRIPTIONS[effort],
+}));
+
+const GEMINI_4_EXTENDED_EFFORTS: AiModelEffortInfo[] = ['low', 'medium', 'high', 'xhigh'].map(
+  (effort) => ({
+    effort,
+    description: EFFORT_DESCRIPTIONS[effort],
+  }),
+);
 
 const FALLBACK_MODELS: AiModelInfo[] = [
   {
+    slug: 'gemini-4-carbon',
+    displayName: 'Gemini 4 Carbon',
+    description: 'Modelo flagship do Google para raciocínio profundo e tarefas agênticas complexas.',
+    defaultEffort: 'medium',
+    supportedEfforts: GEMINI_3_EFFORTS,
+  },
+  {
+    slug: 'gemini-4-argon',
+    displayName: 'Gemini 4 Argon',
+    description: 'Modelo avançado e eficiente para engenharia de software e fluxos multi-etapas.',
+    defaultEffort: 'medium',
+    supportedEfforts: GEMINI_3_EFFORTS,
+  },
+  {
+    slug: 'gemini-4-hydrogen',
+    displayName: 'Gemini 4 Hydrogen',
+    description: 'Rápido e de alta eficiência para loops de automação e contexto longo.',
+    defaultEffort: 'medium',
+    supportedEfforts: GEMINI_4_EXTENDED_EFFORTS,
+  },
+  {
+    slug: 'gemini-4-neon',
+    displayName: 'Gemini 4 Neon',
+    description: 'Modelo multimodal de raciocínio otimizado para uso geral em escala.',
+    defaultEffort: 'medium',
+    supportedEfforts: GEMINI_4_EXTENDED_EFFORTS,
+  },
+  {
+    slug: 'gemini-3.8-flash',
+    displayName: 'Gemini 3.8 Flash',
+    description: 'Alta velocidade e baixo custo com suporte a raciocínio e ferramentas.',
+    defaultEffort: 'medium',
+    supportedEfforts: GEMINI_3_EFFORTS,
+  },
+  {
     slug: 'gemini-2.5-pro',
     displayName: 'Gemini 2.5 Pro',
-    description: 'Modelo avançado para raciocínio complexo e análise técnica.',
+    description: 'Geração anterior estável para raciocínio complexo e análise técnica.',
     defaultEffort: 'medium',
-    supportedEfforts: GEMINI_EFFORTS,
-  },
-  {
-    slug: 'gemini-2.5-flash',
-    displayName: 'Gemini 2.5 Flash',
-    description: 'Equilíbrio entre velocidade, custo e raciocínio.',
-    defaultEffort: 'medium',
-    supportedEfforts: GEMINI_EFFORTS,
-  },
-  {
-    slug: 'gemini-2.5-flash-lite',
-    displayName: 'Gemini 2.5 Flash-Lite',
-    description: 'Ultra rápido e econômico para tarefas de alto volume.',
-    defaultEffort: 'low',
-    supportedEfforts: GEMINI_EFFORTS,
+    supportedEfforts: GEMINI_4_EXTENDED_EFFORTS,
   },
 ];
 
@@ -51,35 +85,61 @@ interface GeminiModelListItem {
   supportedGenerationMethods?: string[];
 }
 
+interface GeminiThinkingCapability {
+  mode: 'level' | 'budget' | 'none';
+  efforts: string[];
+}
+
 function normalizeBaseUrl(raw?: string): string {
   const trimmed = (raw || '').trim().replace(/\/+$/, '');
   return trimmed || DEFAULT_BASE_URL;
 }
 
-function supportsThinking(modelSlug: string): 'level' | 'budget' | 'none' {
+function getThinkingCapability(modelSlug: string): GeminiThinkingCapability {
   const lower = modelSlug.toLowerCase();
-  if (/^gemini-[34]/.test(lower)) return 'level';
-  if (/^gemini-2\.5/.test(lower)) return 'budget';
-  return 'none';
+  const caps = googleModelCapabilities(modelSlug);
+  const reasoning = caps?.endpoints?.generateContent?.capabilities?.reasoning;
+  const sdkEfforts = Array.isArray(reasoning?.efforts)
+    ? reasoning.efforts.filter((e) => e in EFFORT_DESCRIPTIONS)
+    : [];
+
+  if (/^gemini-(?:[3-9]|[1-9]\d+)/.test(lower)) {
+    return {
+      mode: 'level',
+      efforts: sdkEfforts.length > 0 ? sdkEfforts : ['low', 'medium', 'high'],
+    };
+  }
+  if (/^gemini-2\.5/.test(lower)) {
+    return {
+      mode: 'budget',
+      efforts: ['low', 'medium', 'high', 'xhigh'],
+    };
+  }
+  return { mode: 'none', efforts: [] };
 }
 
 function buildGeminiProviderOptions(modelSlug: string, effort?: string) {
-  const mode = supportsThinking(modelSlug);
-  if (mode === 'none') return undefined;
+  const cap = getThinkingCapability(modelSlug);
+  if (cap.mode === 'none') return undefined;
 
   const normalized = (effort || 'medium').toLowerCase();
-  if (mode === 'level') {
-    const levelMap: Record<string, string> = {
-      low: 'low',
-      medium: 'medium',
-      high: 'high',
-      xhigh: 'high',
-      max: 'high',
-    };
+  if (cap.mode === 'level') {
+    let resolved = normalized;
+    if (!cap.efforts.includes(resolved)) {
+      if (resolved === 'max' && cap.efforts.includes('xhigh')) {
+        resolved = 'xhigh';
+      } else if ((resolved === 'max' || resolved === 'xhigh') && cap.efforts.includes('high')) {
+        resolved = 'high';
+      } else if (cap.efforts.includes('medium')) {
+        resolved = 'medium';
+      } else {
+        resolved = cap.efforts[0] || 'medium';
+      }
+    }
     return {
       google: {
         thinkingConfig: {
-          thinkingLevel: levelMap[normalized] || 'medium',
+          thinkingLevel: resolved,
         },
       },
     };
@@ -114,28 +174,50 @@ export class GeminiApiDriver implements IAiProviderDriver {
       return { ok: false, status: 0, models: [], errorText: 'Chave de API não configurada.' };
     }
     const baseUrl = normalizeBaseUrl(config.baseUrl);
-    const url = `${baseUrl}/models?pageSize=100`;
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'x-goog-api-key': apiKey,
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
+    const allModels: GeminiModelListItem[] = [];
+    let pageToken: string | undefined;
+    let lastStatus = 200;
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      return {
-        ok: false,
-        status: res.status,
-        models: [],
-        errorText: body.slice(0, 300) || `HTTP ${res.status}`,
+    for (let page = 0; page < MAX_MODEL_PAGES; page += 1) {
+      const params = new URLSearchParams({ pageSize: '100' });
+      if (pageToken) params.set('pageToken', pageToken);
+      const url = `${baseUrl}/models?${params.toString()}`;
+
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'x-goog-api-key': apiKey,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      lastStatus = res.status;
+      if (!res.ok) {
+        if (allModels.length > 0) break;
+        const body = await res.text().catch(() => '');
+        return {
+          ok: false,
+          status: res.status,
+          models: [],
+          errorText: body.slice(0, 300) || `HTTP ${res.status}`,
+        };
+      }
+
+      const data = (await res.json()) as {
+        models?: GeminiModelListItem[];
+        nextPageToken?: string;
       };
+      const items = data.models || [];
+      allModels.push(...items);
+
+      if (!data.nextPageToken || items.length === 0) {
+        break;
+      }
+      pageToken = data.nextPageToken;
     }
 
-    const data = (await res.json()) as { models?: GeminiModelListItem[] };
-    return { ok: true, status: res.status, models: data.models || [] };
+    return { ok: true, status: lastStatus, models: allModels };
   }
 
   async getStatus(config?: AiProviderRuntimeConfig): Promise<AiProviderStatus> {
@@ -187,7 +269,7 @@ export class GeminiApiDriver implements IAiProviderDriver {
           const slug = (m.name || '').replace(/^models\//, '');
           if (!/^(gemini-|gemma-)/.test(slug)) return false;
           if (
-            /embedding|imagen|image|nano-banana|veo|tts|audio|live|aqa|robotics|computer-use|transcribe/i.test(
+            /embedding|imagen|image|nano-banana|veo|lyria|tts|audio|live|aqa|robotics|computer-use|transcribe|translate|decision/i.test(
               slug,
             )
           ) {
@@ -198,17 +280,28 @@ export class GeminiApiDriver implements IAiProviderDriver {
         })
         .map((m): AiModelInfo => {
           const slug = (m.name || '').replace(/^models\//, '');
-          const thinking = supportsThinking(slug);
+          const cap = getThinkingCapability(slug);
           return {
             slug,
             displayName: m.displayName?.trim() || slug,
             description: m.description?.trim(),
-            ...(thinking !== 'none'
-              ? { defaultEffort: 'medium', supportedEfforts: GEMINI_EFFORTS }
+            ...(cap.mode !== 'none'
+              ? {
+                  defaultEffort: cap.efforts.includes('medium') ? 'medium' : cap.efforts[0],
+                  supportedEfforts: cap.efforts.map((effort) => ({
+                    effort,
+                    description: EFFORT_DESCRIPTIONS[effort],
+                  })),
+                }
               : {}),
           };
         })
-        .sort((a, b) => b.slug.localeCompare(a.slug));
+        .sort((a, b) => {
+          const aIsGemini = a.slug.startsWith('gemini-') ? 1 : 0;
+          const bIsGemini = b.slug.startsWith('gemini-') ? 1 : 0;
+          if (bIsGemini !== aIsGemini) return bIsGemini - aIsGemini;
+          return b.slug.localeCompare(a.slug, undefined, { numeric: true });
+        });
 
       return filtered.length > 0 ? filtered : FALLBACK_MODELS;
     } catch {

@@ -139,7 +139,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'SSH',
     category: 'Infraestrutura',
     summary:
-      'Conecte-se de forma segura a servidores Linux, VMs e containers via chave privada ou senha. Permite executar comandos remotos, diagnosticar serviços e coletar logs diretamente no host.',
+      'Acesso remoto seguro a servidores Linux, VMs e containers via chave privada ou senha para executar comandos, diagnosticar serviços e coletar logs.',
     docsUrl: 'https://www.openssh.com/manual.html',
     docsLabel: 'Manual OpenSSH',
     keywords: ['linux', 'servidor', 'terminal', 'chave privada', 'pem', 'host', 'remoto'],
@@ -150,7 +150,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'AWS_CLI',
     category: 'Cloud & CLI',
     summary:
-      'Autenticação IAM para operar serviços da Amazon Web Services via linha de comando. Ideal para consultar logs no CloudWatch, inspecionar EC2, S3, Amplify, ECS e automatizar rotinas na nuvem.',
+      'Autenticação IAM para operar serviços da AWS via linha de comando, consultar logs, inspecionar recursos em nuvem e automatizar rotinas operacionais.',
     docsUrl: 'https://docs.aws.amazon.com/cli/latest/userguide/getting-started-quickstart.html',
     docsLabel: 'Guia AWS CLI',
     keywords: ['amazon', 'cloud', 'iam', 's3', 'ec2', 'cloudwatch', 'amplify', 'ecs', 'cli'],
@@ -163,7 +163,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'SUPABASE_CLI',
     category: 'Banco de Dados',
     summary:
-      'Integre projetos Supabase usando Access Token e Project Ref para operações via CLI. Facilita a inspeção de logs, status do banco Postgres, funções Edge e diagnósticos de ambiente.',
+      'Conexão autenticada a projetos Supabase via CLI para consultar logs, inspecionar banco de dados, funções Edge e diagnosticar ambientes.',
     docsUrl: 'https://supabase.com/docs/guides/local-development/cli/getting-started',
     docsLabel: 'Guia Supabase CLI',
     keywords: ['postgres', 'database', 'banco', 'logs', 'edge functions', 'cli', 'token'],
@@ -176,7 +176,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'GITHUB_CLI',
     category: 'Código & CI/CD',
     summary:
-      'Acesso autenticado ao GitHub via Personal Access Token (GH_TOKEN) para uso com o GitHub CLI. Permite consultar workflows do Actions, Pull Requests, issues, releases e metadados de repositórios.',
+      'Acesso autenticado ao GitHub via CLI para consultar repositórios, workflows de CI/CD, Pull Requests, issues e releases em automações.',
     docsUrl: 'https://cli.github.com/manual/',
     docsLabel: 'Manual GitHub CLI',
     keywords: ['git', 'gh', 'actions', 'pull requests', 'repositorios', 'issues', 'ci', 'cd'],
@@ -189,7 +189,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'UPTIME_KUMA',
     category: 'Monitoramento',
     summary:
-      'Conecte sua instância do Uptime Kuma para acompanhar disponibilidade e saúde dos serviços monitorados. Útil para verificar incidentes ativos, latência e histórico de status em automações.',
+      'Integração com sua instância do Uptime Kuma para acompanhar disponibilidade, latência, incidentes ativos e histórico de saúde dos serviços monitorados.',
     docsUrl: 'https://github.com/louislam/uptime-kuma/wiki',
     docsLabel: 'Wiki Uptime Kuma',
     keywords: ['uptime', 'status', 'monitores', 'disponibilidade', 'ping', 'incidentes'],
@@ -202,7 +202,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'PORTAINER',
     category: 'Containers',
     summary:
-      'Acesso à API do Portainer com Access Token para gerenciar ambientes Docker e Swarm. Permite listar stacks, verificar saúde de containers, inspecionar logs e apoiar diagnósticos operacionais.',
+      'Conexão à API do Portainer para inspecionar ambientes de containers, listar stacks, verificar saúde de serviços e coletar logs operacionais.',
     docsUrl: 'https://docs.portainer.io/api/access',
     docsLabel: 'Docs Portainer API',
     keywords: ['docker', 'containers', 'stacks', 'swarm', 'kubernetes', 'api', 'logs'],
@@ -215,7 +215,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'N8N',
     category: 'Automação',
     summary:
-      'Conecte-se à REST API do n8n via API Key para inspecionar workflows e execuções. Ideal para auditar falhas em fluxos automatizados, consultar execuções recentes e validar status de integrações.',
+      'Conexão à API do n8n para consultar workflows, auditar execuções recentes, identificar falhas em fluxos automatizados e validar integrações.',
     docsUrl: 'https://docs.n8n.io/api/',
     docsLabel: 'Docs n8n API',
     keywords: ['workflows', 'automacao', 'fluxos', 'rest api', 'execucoes', 'webhook'],
@@ -226,7 +226,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'DATADOG',
     category: 'Observabilidade',
     summary:
-      'Integração com as APIs do Datadog usando Personal Access Token (PAT) ou API/App Keys. Permite consultar logs, métricas, traces de APM, eventos RUM e monitores em investigações automatizadas.',
+      'Integração com as APIs do Datadog para consultar logs, métricas, traces, eventos e monitores durante diagnósticos e investigações automatizadas.',
     docsUrl: 'https://docs.datadoghq.com/api/latest/',
     docsLabel: 'Docs Datadog API',
     keywords: ['apm', 'rum', 'logs', 'metricas', 'monitores', 'observabilidade', 'pat'],
@@ -239,7 +239,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'GRAFANA',
     category: 'Observabilidade',
     summary:
-      'Conecte sua instância do Grafana com Service Account Token para consultar dashboards, alertas e Data Sources. Possibilita consultas em Prometheus, Loki e bancos configurados via HTTP API.',
+      'Conexão à API do Grafana para consultar dashboards, alertas e fontes de dados integradas em rotinas de observabilidade e diagnóstico.',
     docsUrl: 'https://grafana.com/docs/grafana/latest/developers/http_api/',
     docsLabel: 'Docs Grafana API',
     keywords: ['dashboards', 'alertas', 'prometheus', 'loki', 'metricas', 'http api'],
@@ -252,7 +252,7 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     type: 'CUSTOM_ENV',
     category: 'Ambiente',
     summary:
-      'Armazene pares CHAVE=VALOR criptografados para injeção direta como variáveis de ambiente nas execuções. Ideal para APIs internas, tokens proprietários e scripts customizados sem conector dedicado.',
+      'Armazene pares CHAVE=VALOR criptografados para injeção como variáveis de ambiente nas execuções, ideal para APIs internas, tokens e scripts customizados.',
     keywords: ['env', 'variaveis', 'ambiente', 'chave', 'valor', 'custom', 'scripts', 'api'],
     iconBgClass: 'bg-indigo-50/70 dark:bg-indigo-950/30',
     renderLogo: (className) => <CustomEnvLogo className={className} />,
