@@ -136,6 +136,7 @@ export class ExecutionProcessor extends WorkerHost {
     }
 
     const cancelSub = this.createRedisClient();
+    const abortController = new AbortController();
     let activeChild: ChildProcess | null = null;
     let canceled = false;
     const logLines: string[] = [];
@@ -165,6 +166,9 @@ export class ExecutionProcessor extends WorkerHost {
       cancelSub.on('message', () => {
         canceled = true;
         emitLine('[!] Cancelamento solicitado pelo usuário...');
+        if (!abortController.signal.aborted) {
+          abortController.abort();
+        }
         if (activeChild && !activeChild.killed) {
           activeChild.kill('SIGINT');
           setTimeout(() => {
@@ -312,6 +316,10 @@ export class ExecutionProcessor extends WorkerHost {
         });
         const model = automation.aiModel || automation.aiProvider.defaultModel;
         const driver = this.aiProvidersService.getDriver(automation.aiProvider.driver);
+        const providerConfig = this.aiProvidersService.getDecryptedConfig(automation.aiProvider);
+        if (providerConfig.apiKey) {
+          secretsToRedact.push(providerConfig.apiKey);
+        }
 
         emitLine(
           `[trigger-ops] Acionando provedor "${automation.aiProvider.slug}" (modelo: ${model || 'padrão'})...`,
@@ -324,6 +332,8 @@ export class ExecutionProcessor extends WorkerHost {
           env: runtimeEnv,
           timeoutSec: automation.timeoutSec,
           settings: { ...automation.aiProvider.settings, ...automation.aiOptions },
+          config: providerConfig,
+          abortSignal: abortController.signal,
           onLogLine: emitLine,
           onSpawn: (child) => {
             activeChild = child;
