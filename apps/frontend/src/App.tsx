@@ -13,6 +13,7 @@ import { DashboardPage } from '@/pages/dashboard-page'
 import { ExecutionDetailPage } from '@/pages/execution-detail-page'
 import { ExecutionsPage } from '@/pages/executions-page'
 import { LoginPage } from '@/pages/login-page'
+import { PlaygroundPage } from '@/pages/playground-page'
 import { ProvidersPage } from '@/pages/providers-page'
 import { PublicArtifactPage } from '@/pages/public-artifact-page'
 import { RepositoriesPage } from '@/pages/repositories-page'
@@ -77,6 +78,7 @@ export function App() {
                 >
                   <Route index element={<DashboardPage />} />
                   <Route path="automations" element={<AutomationsPage />} />
+                  <Route path="playground" element={<PlaygroundPage />} />
                   <Route path="executions" element={<ExecutionsPage />} />
                   <Route path="executions/:id" element={<ExecutionDetailPage />} />
                   <Route path="artifacts" element={<ArtifactsPage />} />

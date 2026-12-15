@@ -160,6 +160,7 @@ export function ExecutionsPage() {
         allLabel: 'Todos os gatilhos',
         options: [
           { value: 'MANUAL', label: 'Manual' },
+          { value: 'PLAYGROUND', label: 'Playground' },
           { value: 'CRON', label: 'Agendamento (Cron)' },
           { value: 'WEBHOOK', label: 'Webhook' },
           { value: 'API', label: 'API' },
@@ -178,10 +179,13 @@ export function ExecutionsPage() {
         key: 'automationId',
         label: 'Automação',
         allLabel: 'Todas as automações',
-        options: automations.map((auto) => ({
-          value: auto.id,
-          label: auto.name,
-        })),
+        options: [
+          { value: '__PLAYGROUND__', label: 'Playground (volátil)' },
+          ...automations.map((auto) => ({
+            value: auto.id,
+            label: auto.name,
+          })),
+        ],
       },
     ],
     [automations],
