@@ -3,6 +3,7 @@ const TOKEN_STORAGE_KEY = 'trigger_ops_access_token'
 export type UserRole = 'ADMIN' | 'OPERATOR' | 'VIEWER'
 export type CredentialType =
   | 'SSH'
+  | 'POSTGRESQL'
   | 'AWS_CLI'
   | 'SUPABASE_CLI'
   | 'GITHUB_CLI'
@@ -172,11 +173,21 @@ export interface HealthResponse {
 export interface CredentialFieldSchema {
   name: string
   label: string
-  inputType: 'text' | 'password' | 'textarea' | 'number' | 'select'
+  inputType:
+    | 'text'
+    | 'password'
+    | 'textarea'
+    | 'number'
+    | 'select'
+    | 'switch'
+    | 'credential_select'
   required: boolean
   isSecret: boolean
   placeholder?: string
   defaultValue?: string
+  helpText?: string
+  colSpan?: 1 | 2
+  credentialTypeFilter?: CredentialType
   options?: { value: string; label: string }[]
   visibleWhen?: { field: string; equals: string }
 }
@@ -374,43 +385,73 @@ export interface ArtifactSummary {
   executionStatus: ExecutionStatus | null
   executionCreatedAt: string | null
   filename: string
+  extension?: string
   title: string
   summary: string | null
   mimeType: string
+  isBinary?: boolean
+  storedInContainer?: boolean
   sizeBytes: number
   isPublic: boolean
   publicToken: string
   publicUrl: string
+  publicDownloadUrl?: string
   createdAt: string
   updatedAt: string
 }
 
 export interface ArtifactDetail extends ArtifactSummary {
   content: string
+  contentTruncated?: boolean
 }
 
 export interface PublicArtifactItem {
   publicToken: string
   title: string
   filename: string
+  extension?: string
   summary: string | null
   content: string
+  contentTruncated?: boolean
+  isBinary?: boolean
   mimeType: string
   sizeBytes: number
+  downloadUrl?: string
   createdAt: string
 }
 
 export interface PublicArtifactDetail {
+  publicToken?: string
   title: string
   filename: string
+  extension?: string
   summary: string | null
   content: string
+  contentTruncated?: boolean
+  isBinary?: boolean
   mimeType: string
   sizeBytes: number
+  downloadUrl?: string
   createdAt: string
   automationName: string
   executionStatus: ExecutionStatus | null
   executionDate: string
+}
+
+export interface ArtifactExtensionRule {
+  ext: string
+  label: string
+  mimeType: string
+  isBinary: boolean
+  enabled: boolean
+  isDefault?: boolean
+}
+
+export interface ArtifactSettingsConfig {
+  maxFileSizeMb: number
+  extensions: ArtifactExtensionRule[]
+  isCustom: boolean
+  updatedAt: string | null
 }
 
 export interface PublicExecutionArtifactsResponse {
@@ -434,14 +475,19 @@ export interface ExecutionDetail extends ExecutionSummary {
     executionId: string
     automationId: string | null
     filename: string
+    extension?: string
     title: string
     summary: string | null
     content: string
+    contentTruncated?: boolean
+    isBinary?: boolean
+    storedInContainer?: boolean
     mimeType: string
     sizeBytes: number
     isPublic: boolean
     publicToken: string
     publicUrl: string
+    publicDownloadUrl?: string
     createdAt: string
     updatedAt: string
   }>
@@ -845,6 +891,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getArtifactsSettings: () => request<ArtifactSettingsConfig>('/settings/artifacts'),
+  updateArtifactsSettings: (payload: {
+    maxFileSizeMb?: number
+    extensions?: Array<{
+      ext: string
+      label?: string
+      mimeType?: string
+      isBinary?: boolean
+      enabled: boolean
+    }>
+    resetToDefault?: boolean
+  }) =>
+    request<ArtifactSettingsConfig>('/settings/artifacts', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   // Code Repositories & Git Providers
   listGitProviderTypes: () => request<GitProviderTypeMeta[]>('/repositories/provider-types'),
@@ -922,17 +984,25 @@ export const api = {
     automationId?: string
     executionId?: string
     isPublic?: 'true' | 'false'
+    extension?: string
     search?: string
   }) => {
     const params = new URLSearchParams()
     if (filters?.automationId) params.set('automationId', filters.automationId)
     if (filters?.executionId) params.set('executionId', filters.executionId)
     if (filters?.isPublic) params.set('isPublic', filters.isPublic)
+    if (filters?.extension) params.set('extension', filters.extension)
     if (filters?.search?.trim()) params.set('search', filters.search.trim())
     const qs = params.toString()
     return request<ArtifactSummary[]>(qs ? `/artifacts?${qs}` : '/artifacts')
   },
   getArtifact: (id: string) => request<ArtifactDetail>(`/artifacts/${id}`),
+  getArtifactDownloadUrl: (id: string) => {
+    const token = getStoredToken() || ''
+    return `/api/artifacts/${encodeURIComponent(id)}/download?token=${encodeURIComponent(token)}`
+  },
+  getPublicArtifactDownloadUrl: (publicToken: string) =>
+    `/api/public/artifacts/${encodeURIComponent(publicToken)}/download`,
   createManualArtifact: (payload: {
     executionId: string
     title?: string

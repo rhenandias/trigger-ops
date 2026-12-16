@@ -162,6 +162,7 @@ export class ExecutionProcessor extends WorkerHost {
     const logLines: string[] = [];
     let secretsToRedact: string[] = [];
     let repoPathsToPrune: string[] = [];
+    let cleanupCredentialsRuntime: (() => Promise<void>) | null = null;
 
     const sanitizeLine = (raw: string): string => {
       let cleaned = raw.replace(ANSI_RE, '').replace(/\r/g, '');
@@ -206,6 +207,7 @@ export class ExecutionProcessor extends WorkerHost {
       // Resolve credenciais vinculadas (IDs diretos + tags + seleções dinâmicas nos args)
       const resolvedCreds = await this.resolveCredentials(automation, exec.inputArgs);
       const prepared = await this.credentialsService.prepareRuntime(runDir, resolvedCreds);
+      cleanupCredentialsRuntime = prepared.cleanup;
       secretsToRedact = [...prepared.secretsToRedact];
 
       if (resolvedCreds.length > 0) {
@@ -318,6 +320,9 @@ export class ExecutionProcessor extends WorkerHost {
         }
 
         const envelopeTemplate = await this.settingsService.getRawPromptEnvelope();
+        const artifactsCfg = automation.artifactsEnabled
+          ? await this.settingsService.getArtifactsConfig()
+          : null;
         const linkedChannels = (automation.channels ?? [])
           .map((b) => b.channel)
           .filter((c): c is NonNullable<typeof c> => Boolean(c));
@@ -334,6 +339,8 @@ export class ExecutionProcessor extends WorkerHost {
           artifactsPublicByDefault: Boolean(
             automation.artifactsEnabled && automation.artifactsPublicByDefault,
           ),
+          artifactExtensions: artifactsCfg?.extensions,
+          artifactMaxSizeMb: artifactsCfg?.maxFileSizeMb,
           extraVars,
         });
         const model = automation.aiModel || automation.aiProvider.defaultModel;
@@ -393,15 +400,18 @@ export class ExecutionProcessor extends WorkerHost {
       exec.rawLogs = logLines.join('\n');
       await this.executionsRepo.save(exec);
 
-      // Coleta artefatos Markdown gerados em $TRG_ARTIFACTS_DIR antes de notificar os canais
+      // Coleta artefatos gerados em $TRG_ARTIFACTS_DIR antes de notificar os canais
       let collectedArtifacts: ExecutionArtifact[] = [];
       if (automation.artifactsEnabled && exec.status !== ExecutionStatus.CANCELED) {
         try {
+          const artifactsCfg = await this.settingsService.getArtifactsConfig();
           collectedArtifacts = await this.artifactsService.collectFromDirectory({
             dir: artifactsDir,
             execution: exec,
             automation,
             sanitize: sanitizeLine,
+            allowedExtensions: artifactsCfg.extensions,
+            maxFileSizeMb: artifactsCfg.maxFileSizeMb,
             onLogLine: emitLine,
           });
         } catch (artErr) {
@@ -467,6 +477,9 @@ export class ExecutionProcessor extends WorkerHost {
 
       cancelSub.unsubscribe().catch(() => undefined);
       cancelSub.quit().catch(() => undefined);
+      if (cleanupCredentialsRuntime) {
+        await cleanupCredentialsRuntime().catch(() => undefined);
+      }
       await rm(runDir, { recursive: true, force: true }).catch(() => undefined);
       if (repoPathsToPrune.length > 0) {
         await this.repositoriesService.pruneWorktreesForPaths(repoPathsToPrune).catch(() => undefined);

@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertCircle, Lock } from 'lucide-react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { toastError } from '@/components/ui/toast'
 import {
   Card,
   CardContent,
@@ -25,7 +25,6 @@ export function LoginPage() {
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [isDark, setIsDark] = useState(
     () => localStorage.getItem('trigger_ops_theme') === 'dark',
@@ -39,13 +38,15 @@ export function LoginPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    setError(null)
     setSubmitting(true)
     try {
       await login(email, password)
       navigate('/', { replace: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha na autenticação.')
+      toastError(
+        err instanceof Error ? err.message : 'Falha na autenticação.',
+        'Erro de acesso',
+      )
     } finally {
       setSubmitting(false)
     }
@@ -74,14 +75,6 @@ export function LoginPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <Alert variant="destructive">
-                <AlertCircle className="size-4" />
-                <AlertTitle>Erro de acesso</AlertTitle>
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-
             <div className="space-y-2">
               <Label htmlFor="email">E-mail</Label>
               <Input

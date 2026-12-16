@@ -22,9 +22,16 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import {
+  ArtifactContentViewer,
+  ArtifactFormatIcon,
+  formatArtifactBytes,
+  getArtifactExtension,
+  triggerArtifactDownload,
+} from '@/components/artifact-content-viewer'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -177,7 +184,6 @@ export function ExecutionDetailPage() {
   const [manualFilenameTouched, setManualFilenameTouched] = useState(false)
   const [manualIsPublic, setManualIsPublic] = useState(false)
   const [creatingArtifact, setCreatingArtifact] = useState(false)
-  const [artifactError, setArtifactError] = useState<string | null>(null)
   const logEndRef = useRef<HTMLDivElement | null>(null)
 
   const fetchDetail = async (isInitial = false) => {
@@ -334,7 +340,6 @@ export function ExecutionDetailPage() {
     setManualFilename(slugifyFilename(suggestedTitle))
     setManualFilenameTouched(false)
     setManualIsPublic(false)
-    setArtifactError(null)
     setArtifactDialogOpen(true)
   }
 
@@ -349,7 +354,6 @@ export function ExecutionDetailPage() {
     e.preventDefault()
     if (!detail || !displayResponse) return
     setCreatingArtifact(true)
-    setArtifactError(null)
     try {
       const created = await api.createManualArtifact({
         executionId: detail.id,
@@ -368,8 +372,9 @@ export function ExecutionDetailPage() {
       )
       setArtifactDialogOpen(false)
       setActiveTab('artifacts')
+      toastSuccess('Artefato gerado com sucesso.')
     } catch (err) {
-      setArtifactError(
+      toastError(
         err instanceof Error ? err.message : 'Erro ao gerar artefato manualmente.',
       )
     } finally {
@@ -576,146 +581,157 @@ export function ExecutionDetailPage() {
                 <FileText className="mb-2.5 size-8 text-muted-foreground/50" />
                 <p className="text-sm font-medium">Nenhum artefato gerado nesta execução</p>
                 <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                  Para gerar artefatos Markdown, habilite a opção &quot;Habilitar geração de artefatos&quot; nas configurações desta automação.
+                  Para gerar artefatos (.md, .csv, .json, etc.), habilite a opção &quot;Habilitar geração de artefatos&quot; nas configurações desta automação.
                 </p>
               </CardContent>
             </Card>
           ) : (
-            detail.artifacts.map((art) => (
-              <Card key={art.id}>
-                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                      <FileText className="size-4 text-violet-600 dark:text-violet-400" />
-                      <span>{art.title}</span>
-                    </CardTitle>
-                    <CardDescription className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono">{art.filename}</span>
-                      <span>•</span>
-                      <span>{(art.sizeBytes / 1024).toFixed(1)} KB</span>
-                      <span>•</span>
-                      <span>{new Date(art.createdAt).toLocaleString('pt-BR')}</span>
-                    </CardDescription>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1.5 rounded-md border px-2.5 py-1">
-                      <Switch
-                        checked={art.isPublic}
-                        disabled={!canEdit || togglingArtifactId === art.id}
-                        onCheckedChange={async (checked) => {
-                          setTogglingArtifactId(art.id)
-                          try {
-                            const updated = await api.updateArtifactVisibility(art.id, checked)
-                            setDetail((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    artifacts: (prev.artifacts || []).map((item) =>
-                                      item.id === art.id
-                                        ? { ...item, isPublic: updated.isPublic }
-                                        : item,
-                                    ),
-                                  }
-                                : prev,
-                            )
-                          } finally {
-                            setTogglingArtifactId(null)
-                          }
-                        }}
-                        aria-label={`Alternar visibilidade pública de ${art.title}`}
-                      />
-                      <span className="flex items-center gap-1 text-xs font-medium">
-                        {art.isPublic ? (
+            detail.artifacts.map((art) => {
+              const artExt = getArtifactExtension(art.filename, art.extension)
+              const downloadUrl = api.getArtifactDownloadUrl(art.id)
+              return (
+                <Card key={art.id}>
+                  <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <ArtifactFormatIcon filename={art.filename} extension={art.extension} />
+                        <span>{art.title}</span>
+                        <Badge variant="outline" className="h-4 px-1.5 font-mono text-[10px]">
+                          {artExt.replace(/^\./, '').toUpperCase()}
+                        </Badge>
+                      </CardTitle>
+                      <CardDescription className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono">{art.filename}</span>
+                        <span>•</span>
+                        <span>{formatArtifactBytes(art.sizeBytes)}</span>
+                        {art.summary && (
                           <>
-                            <Globe className="size-3 text-emerald-600 dark:text-emerald-400" />
-                            Público
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="size-3 text-muted-foreground" />
-                            Privado
+                            <span>•</span>
+                            <span>{art.summary}</span>
                           </>
                         )}
-                      </span>
+                        <span>•</span>
+                        <span>{new Date(art.createdAt).toLocaleString('pt-BR')}</span>
+                      </CardDescription>
                     </div>
 
-                    {art.isPublic && (
-                      <>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={async () => {
-                            await navigator.clipboard.writeText(art.publicUrl)
-                            setCopiedArtifactId(art.id)
-                            setTimeout(
-                              () =>
-                                setCopiedArtifactId((prev) => (prev === art.id ? null : prev)),
-                              2000,
-                            )
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1.5 rounded-md border px-2.5 py-1">
+                        <Switch
+                          checked={art.isPublic}
+                          disabled={!canEdit || togglingArtifactId === art.id}
+                          onCheckedChange={async (checked) => {
+                            setTogglingArtifactId(art.id)
+                            try {
+                              const updated = await api.updateArtifactVisibility(art.id, checked)
+                              setDetail((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      artifacts: (prev.artifacts || []).map((item) =>
+                                        item.id === art.id
+                                          ? { ...item, isPublic: updated.isPublic }
+                                          : item,
+                                      ),
+                                    }
+                                  : prev,
+                              )
+                            } finally {
+                              setTogglingArtifactId(null)
+                            }
                           }}
-                        >
-                          {copiedArtifactId === art.id ? (
+                          aria-label={`Alternar visibilidade pública de ${art.title}`}
+                        />
+                        <span className="flex items-center gap-1 text-xs font-medium">
+                          {art.isPublic ? (
                             <>
-                              <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
-                              Link copiado
+                              <Globe className="size-3 text-emerald-600 dark:text-emerald-400" />
+                              Público
                             </>
                           ) : (
                             <>
-                              <Copy className="mr-1.5 size-3.5" />
-                              Link público
+                              <Lock className="size-3 text-muted-foreground" />
+                              Privado
                             </>
                           )}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          render={
-                            <a
-                              href={`/p/artifacts/${art.publicToken}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            />
-                          }
-                        >
-                          <ExternalLink className="mr-1.5 size-3.5" />
-                          Abrir
-                        </Button>
-                      </>
-                    )}
+                        </span>
+                      </div>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        const blob = new Blob([art.content], {
-                          type: 'text/markdown;charset=utf-8',
-                        })
-                        const url = URL.createObjectURL(blob)
-                        const a = document.createElement('a')
-                        a.href = url
-                        a.download = art.filename.endsWith('.md')
-                          ? art.filename
-                          : `${art.filename}.md`
-                        a.click()
-                        URL.revokeObjectURL(url)
-                      }}
-                    >
-                      <Download className="mr-1.5 size-3.5" />
-                      .md
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="rounded-lg border bg-card/50 p-5">
-                    <MarkdownViewer content={art.content} />
-                  </div>
-                </CardContent>
-              </Card>
-            ))
+                      {art.isPublic && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(art.publicUrl)
+                              setCopiedArtifactId(art.id)
+                              setTimeout(
+                                () =>
+                                  setCopiedArtifactId((prev) => (prev === art.id ? null : prev)),
+                                2000,
+                              )
+                            }}
+                          >
+                            {copiedArtifactId === art.id ? (
+                              <>
+                                <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                Link copiado
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="mr-1.5 size-3.5" />
+                                Link público
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            render={
+                              <a
+                                href={`/p/artifacts/${art.publicToken}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              />
+                            }
+                          >
+                            <ExternalLink className="mr-1.5 size-3.5" />
+                            Abrir
+                          </Button>
+                        </>
+                      )}
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => triggerArtifactDownload(downloadUrl, art.filename)}
+                      >
+                        <Download className="mr-1.5 size-3.5" />
+                        Baixar {artExt}
+                      </Button>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="rounded-lg border bg-card/50 p-5">
+                      <ArtifactContentViewer
+                        filename={art.filename}
+                        extension={art.extension}
+                        mimeType={art.mimeType}
+                        content={art.content}
+                        contentTruncated={art.contentTruncated}
+                        isBinary={art.isBinary}
+                        sizeBytes={art.sizeBytes}
+                        downloadUrl={downloadUrl}
+                        compact
+                      />
+                    </div>
+                  </CardContent>
+                </Card>
+              )
+            })
           )}
         </TabsContent>
 
@@ -889,12 +905,6 @@ export function ExecutionDetailPage() {
                 Cria um documento Markdown vinculado a esta execução a partir da resposta gerada, permitindo controlar sua visibilidade.
               </DialogDescription>
             </DialogHeader>
-
-            {artifactError && (
-              <Alert variant="destructive">
-                <AlertDescription>{artifactError}</AlertDescription>
-              </Alert>
-            )}
 
             <div className="space-y-3">
               <div className="space-y-1.5">

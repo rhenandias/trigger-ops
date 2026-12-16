@@ -26,7 +26,7 @@ import {
 import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -188,7 +188,6 @@ export function RepositoriesPage() {
     baseDir: '/data/repos',
   })
 
-  const [feedback, setFeedback] = useState<{ type: 'error' | 'ok'; text: string } | null>(null)
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null)
   const [syncingAll, setSyncingAll] = useState(false)
@@ -218,7 +217,6 @@ export function RepositoriesPage() {
   const [discovering, setDiscovering] = useState(false)
   const [installations, setInstallations] = useState<GitInstallationInfo[]>([])
   const [selectedInstallationId, setSelectedInstallationId] = useState('')
-  const [providerFormError, setProviderFormError] = useState<string | null>(null)
   const [savingProvider, setSavingProvider] = useState(false)
 
   // Modal de adicionar repositórios (apenas novos)
@@ -226,7 +224,6 @@ export function RepositoriesPage() {
   const [addProviderId, setAddProviderId] = useState('')
   const [remoteRepos, setRemoteRepos] = useState<RemoteRepositoryItem[]>([])
   const [loadingRemote, setLoadingRemote] = useState(false)
-  const [remoteError, setRemoteError] = useState<string | null>(null)
   const [remoteSearch, setRemoteSearch] = useState('')
   const [selectedExternalIds, setSelectedExternalIds] = useState<string[]>([])
   const [addingRepos, setAddingRepos] = useState(false)
@@ -245,10 +242,9 @@ export function RepositoriesPage() {
       setSummary(reposRes.summary)
     } catch (err) {
       if (!silent) {
-        setFeedback({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'Erro ao carregar repositórios de código.',
-        })
+        toastError(
+          err instanceof Error ? err.message : 'Erro ao carregar repositórios de código.',
+        )
       }
     } finally {
       if (!silent) setLoading(false)
@@ -277,6 +273,12 @@ export function RepositoriesPage() {
     () => repos.find((r) => r.id === detailRepoId) || null,
     [repos, detailRepoId],
   )
+
+  useEffect(() => {
+    if (detailRepo?.lastError) {
+      toastError(detailRepo.lastError, 'Erro na última operação')
+    }
+  }, [detailRepo?.id, detailRepo?.lastError])
 
   const detailProvider = useMemo(
     () => providers.find((p) => p.id === detailProviderId) || null,
@@ -444,7 +446,6 @@ export function RepositoriesPage() {
     setPrivateKey('')
     setInstallations([])
     setSelectedInstallationId('')
-    setProviderFormError(null)
     setProviderModalOpen(true)
   }
 
@@ -457,9 +458,8 @@ export function RepositoriesPage() {
   }
 
   const handleDiscoverInstallations = async () => {
-    setProviderFormError(null)
     if (!appId.trim() || !privateKey.trim()) {
-      setProviderFormError('Informe o App ID e a chave privada (.pem) antes de validar.')
+      toastError('Informe o App ID e a chave privada (.pem) antes de validar.', 'Falha na validação')
       return
     }
     setDiscovering(true)
@@ -471,8 +471,9 @@ export function RepositoriesPage() {
       })
       setInstallations(res.installations)
       if (res.installations.length === 0) {
-        setProviderFormError(
+        toastError(
           'O GitHub App foi autenticado, mas não possui nenhuma instalação ativa. Instale o app na sua organização no GitHub primeiro.',
+          'Falha na validação',
         )
       } else {
         const first = res.installations[0]
@@ -480,10 +481,12 @@ export function RepositoriesPage() {
         if (!providerName.trim()) {
           setProviderName(`GitHub — ${first.accountLogin}`)
         }
+        toastSuccess(`${res.installations.length} instalação(ões) localizada(s) com sucesso.`)
       }
     } catch (err) {
-      setProviderFormError(
+      toastError(
         err instanceof Error ? err.message : 'Falha ao validar credenciais do provedor.',
+        'Falha na validação',
       )
     } finally {
       setDiscovering(false)
@@ -492,9 +495,11 @@ export function RepositoriesPage() {
 
   const handleSaveProvider = async (e: FormEvent) => {
     e.preventDefault()
-    setProviderFormError(null)
     if (!selectedInstallation) {
-      setProviderFormError('Valide as credenciais e selecione uma instalação antes de salvar.')
+      toastError(
+        'Valide as credenciais e selecione uma instalação antes de salvar.',
+        'Falha na validação',
+      )
       return
     }
 
@@ -517,13 +522,12 @@ export function RepositoriesPage() {
         },
       })
       setProviderModalOpen(false)
-      setFeedback({
-        type: 'ok',
-        text: `Provedor "${providerName.trim() || selectedInstallation.accountLogin}" conectado com sucesso.`,
-      })
+      toastSuccess(
+        `Provedor "${providerName.trim() || selectedInstallation.accountLogin}" conectado com sucesso.`,
+      )
       await loadAll()
     } catch (err) {
-      setProviderFormError(err instanceof Error ? err.message : 'Erro ao salvar provedor Git.')
+      toastError(err instanceof Error ? err.message : 'Erro ao salvar provedor Git.')
     } finally {
       setSavingProvider(false)
     }
@@ -531,50 +535,44 @@ export function RepositoriesPage() {
 
   const handleTestProvider = async (id: string) => {
     setTestingProviderId(id)
-    setFeedback(null)
     try {
       const res = await api.testGitProvider(id)
-      setFeedback({
-        type: res.ok ? 'ok' : 'error',
-        text: res.message,
-      })
+      if (res.ok) {
+        toastSuccess(res.message)
+      } else {
+        toastError(res.message)
+      }
       await loadAll(true)
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao testar provedor.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao testar provedor.')
     } finally {
       setTestingProviderId(null)
     }
   }
 
   const handleDeleteProvider = async (id: string) => {
-    setFeedback(null)
     try {
       await api.deleteGitProvider(id)
       providerSelection.removeSelected(id)
       if (detailProviderId === id) setDetailProviderId(null)
-      setFeedback({ type: 'ok', text: 'Provedor removido com sucesso.' })
+      toastSuccess('Provedor removido com sucesso.')
       await loadAll()
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao remover provedor.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao remover provedor.')
     }
   }
 
   const loadRemoteForProvider = async (providerId: string) => {
     setLoadingRemote(true)
-    setRemoteError(null)
     setSelectedExternalIds([])
     try {
       const list = await api.listRemoteRepositories(providerId)
       setRemoteRepos(list)
     } catch (err) {
       setRemoteRepos([])
-      setRemoteError(err instanceof Error ? err.message : 'Erro ao consultar repositórios remotos.')
+      toastError(
+        err instanceof Error ? err.message : 'Erro ao consultar repositórios remotos.',
+      )
     } finally {
       setLoadingRemote(false)
     }
@@ -600,7 +598,6 @@ export function RepositoriesPage() {
   const handleAddSelectedRepositories = async () => {
     if (!addProviderId || selectedExternalIds.length === 0) return
     setAddingRepos(true)
-    setRemoteError(null)
     try {
       const res = await api.addRepositories({
         gitProviderId: addProviderId,
@@ -608,64 +605,50 @@ export function RepositoriesPage() {
       })
       setAddModalOpen(false)
       setActiveTab('repositories')
-      setFeedback({
-        type: 'ok',
-        text: `${res.addedCount} repositório(s) enfileirado(s) para clone em segundo plano.`,
-      })
+      toastSuccess(
+        `${res.addedCount} repositório(s) enfileirado(s) para clone em segundo plano.`,
+      )
       await loadAll(true)
     } catch (err) {
-      setRemoteError(err instanceof Error ? err.message : 'Erro ao adicionar repositórios.')
+      toastError(err instanceof Error ? err.message : 'Erro ao adicionar repositórios.')
     } finally {
       setAddingRepos(false)
     }
   }
 
   const handleSyncOne = async (id: string) => {
-    setFeedback(null)
     try {
       await api.syncRepository(id)
       await loadAll(true)
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao iniciar sincronização.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao iniciar sincronização.')
     }
   }
 
   const handleSyncAll = async () => {
     setSyncingAll(true)
-    setFeedback(null)
     try {
       const res = await api.syncAllRepositories()
-      setFeedback({
-        type: 'ok',
-        text: `${res.queuedCount} repositório(s) enfileirado(s) para sincronização.`,
-      })
+      toastSuccess(
+        `${res.queuedCount} repositório(s) enfileirado(s) para sincronização.`,
+      )
       await loadAll(true)
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao sincronizar repositórios.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao sincronizar repositórios.')
     } finally {
       setSyncingAll(false)
     }
   }
 
   const handleDeleteRepo = async (id: string) => {
-    setFeedback(null)
     try {
       await api.deleteRepository(id)
       repoSelection.removeSelected(id)
       if (detailRepoId === id) setDetailRepoId(null)
-      setFeedback({ type: 'ok', text: 'Remoção do repositório iniciada.' })
+      toastSuccess('Remoção do repositório iniciada.')
       await loadAll(true)
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao remover repositório.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao remover repositório.')
     }
   }
 
@@ -689,12 +672,6 @@ export function RepositoriesPage() {
           </p>
         </div>
       </div>
-
-      {feedback && (
-        <Alert variant={feedback.type === 'error' ? 'destructive' : 'default'}>
-          <AlertDescription>{feedback.text}</AlertDescription>
-        </Alert>
-      )}
 
       <Tabs
         value={activeTab}
@@ -1353,15 +1330,6 @@ export function RepositoriesPage() {
               </DialogHeader>
 
               <div className="space-y-4 py-2">
-                {detailRepo.lastError && (
-                  <Alert variant="destructive">
-                    <AlertTitle>Erro na última operação</AlertTitle>
-                    <AlertDescription className="break-words text-xs">
-                      {detailRepo.lastError}
-                    </AlertDescription>
-                  </Alert>
-                )}
-
                 <div className="space-y-1.5">
                   <Label className="text-xs text-muted-foreground">Caminho no Container</Label>
                   <div className="flex items-center gap-2">
@@ -1651,13 +1619,6 @@ export function RepositoriesPage() {
             </DialogHeader>
 
             <div className="my-4 space-y-4">
-              {providerFormError && (
-                <Alert variant="destructive">
-                  <AlertTitle>Falha na validação</AlertTitle>
-                  <AlertDescription>{providerFormError}</AlertDescription>
-                </Alert>
-              )}
-
               <div className="space-y-1.5">
                 <Label>Tipo de Provedor</Label>
                 <Select
@@ -1874,12 +1835,6 @@ export function RepositoriesPage() {
               <RefreshCw className={`size-4 ${loadingRemote ? 'animate-spin' : ''}`} />
             </Button>
           </div>
-
-          {remoteError && (
-            <Alert variant="destructive">
-              <AlertDescription>{remoteError}</AlertDescription>
-            </Alert>
-          )}
 
           <div className="min-h-[320px] flex-1 overflow-y-auto rounded-md border">
             {loadingRemote ? (

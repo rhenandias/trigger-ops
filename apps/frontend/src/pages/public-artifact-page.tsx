@@ -4,13 +4,18 @@ import {
   Check,
   Copy,
   Download,
-  FileText,
   Lock,
   Moon,
   Sun,
 } from 'lucide-react'
+import {
+  ArtifactContentViewer,
+  ArtifactFormatIcon,
+  formatArtifactBytes,
+  getArtifactExtension,
+  triggerArtifactDownload,
+} from '@/components/artifact-content-viewer'
 import { LoadingState } from '@/components/loading-state'
-import { MarkdownViewer } from '@/components/markdown-viewer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -21,22 +26,6 @@ import {
   type PublicArtifactItem,
   type PublicExecutionArtifactsResponse,
 } from '@/lib/api'
-
-function downloadMarkdown(filename: string, content: string) {
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename.endsWith('.md') ? filename : `${filename}.md`
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 interface PublicArtifactPageProps {
   mode: 'single' | 'execution'
@@ -89,7 +78,9 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
           }
         })
         .catch(() =>
-          setError('Os artefatos desta execução não estão disponíveis ou foram definidos como privados.'),
+          setError(
+            'Os artefatos desta execução não estão disponíveis ou foram definidos como privados.',
+          ),
         )
         .finally(() => setLoading(false))
     }
@@ -102,12 +93,25 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
         executionData?.artifacts[0] ??
         null
 
+  const activePublicToken =
+    (activeArtifact && 'publicToken' in activeArtifact && activeArtifact.publicToken) ||
+    token ||
+    ''
+
+  const activeDownloadUrl = activeArtifact
+    ? activeArtifact.downloadUrl || api.getPublicArtifactDownloadUrl(activePublicToken)
+    : ''
+
+  const activeExt = activeArtifact
+    ? getArtifactExtension(activeArtifact.filename, activeArtifact.extension)
+    : '.md'
+
   const automationName =
     mode === 'single' ? singleData?.automationName : executionData?.automationName
   const executionDate =
     mode === 'single' ? singleData?.executionDate : executionData?.executionDate
 
-  const handleCopyMarkdown = async () => {
+  const handleCopyContent = async () => {
     if (!activeArtifact) return
     await navigator.clipboard.writeText(activeArtifact.content)
     setCopied(true)
@@ -131,7 +135,8 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
                 {automationName || 'Trigger Ops'}
               </div>
               <div className="truncate text-xs text-muted-foreground">
-                Artefato público{executionDate ? ` · ${new Date(executionDate).toLocaleString('pt-BR')}` : ''}
+                Artefato público
+                {executionDate ? ` · ${new Date(executionDate).toLocaleString('pt-BR')}` : ''}
               </div>
             </div>
           </div>
@@ -139,28 +144,30 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
           <div className="flex items-center gap-1.5">
             {activeArtifact && (
               <>
-                <Button variant="outline" size="sm" onClick={handleCopyMarkdown}>
-                  {copied ? (
-                    <>
-                      <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
-                      Copiado
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="mr-1.5 size-3.5" />
-                      Copiar
-                    </>
-                  )}
-                </Button>
+                {!activeArtifact.isBinary && (
+                  <Button variant="outline" size="sm" onClick={handleCopyContent}>
+                    {copied ? (
+                      <>
+                        <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-1.5 size-3.5" />
+                        Copiar
+                      </>
+                    )}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    downloadMarkdown(activeArtifact.filename, activeArtifact.content)
+                    triggerArtifactDownload(activeDownloadUrl, activeArtifact.filename)
                   }
                 >
                   <Download className="mr-1.5 size-3.5" />
-                  Baixar .md
+                  Baixar {activeExt}
                 </Button>
               </>
             )}
@@ -198,9 +205,9 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
             {mode === 'execution' && executionData && executionData.artifacts.length > 1 && (
               <div className="flex flex-wrap items-center gap-2">
                 {executionData.artifacts.map((art) => {
-                  const isActive = art.publicToken === activeArtifact.filename ||
-                    ('publicToken' in activeArtifact &&
-                      art.publicToken === activeArtifact.publicToken)
+                  const isActive =
+                    'publicToken' in activeArtifact &&
+                    art.publicToken === activeArtifact.publicToken
                   return (
                     <Button
                       key={art.publicToken}
@@ -209,8 +216,16 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
                       onClick={() => setSelectedToken(art.publicToken)}
                       className="gap-1.5"
                     >
-                      <FileText className="size-3.5" />
-                      {art.title}
+                      <ArtifactFormatIcon filename={art.filename} extension={art.extension} />
+                      <span>{art.title}</span>
+                      <Badge
+                        variant={isActive ? 'secondary' : 'outline'}
+                        className="h-4 px-1 font-mono text-[9px]"
+                      >
+                        {getArtifactExtension(art.filename, art.extension)
+                          .replace(/^\./, '')
+                          .toUpperCase()}
+                      </Badge>
                     </Button>
                   )
                 })}
@@ -221,6 +236,11 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
               <CardContent className="p-6 sm:p-8">
                 <div className="mb-6 border-b pb-4">
                   <div className="flex flex-wrap items-center gap-2">
+                    <ArtifactFormatIcon
+                      filename={activeArtifact.filename}
+                      extension={activeArtifact.extension}
+                      className="size-5"
+                    />
                     <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
                       {activeArtifact.title}
                     </h1>
@@ -234,13 +254,24 @@ export function PublicArtifactPage({ mode }: PublicArtifactPageProps) {
                     </p>
                   )}
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                    <span>Gerado em {new Date(activeArtifact.createdAt).toLocaleString('pt-BR')}</span>
+                    <span>
+                      Gerado em {new Date(activeArtifact.createdAt).toLocaleString('pt-BR')}
+                    </span>
                     <span>•</span>
-                    <span>{formatBytes(activeArtifact.sizeBytes)}</span>
+                    <span>{formatArtifactBytes(activeArtifact.sizeBytes)}</span>
                   </div>
                 </div>
 
-                <MarkdownViewer content={activeArtifact.content} />
+                <ArtifactContentViewer
+                  filename={activeArtifact.filename}
+                  extension={activeArtifact.extension}
+                  mimeType={activeArtifact.mimeType}
+                  content={activeArtifact.content}
+                  contentTruncated={activeArtifact.contentTruncated}
+                  isBinary={activeArtifact.isBinary}
+                  sizeBytes={activeArtifact.sizeBytes}
+                  downloadUrl={activeDownloadUrl}
+                />
               </CardContent>
             </Card>
           </div>

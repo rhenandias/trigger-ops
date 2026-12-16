@@ -137,7 +137,7 @@ export function createLocalAgentTools(ctx: LocalToolsContext) {
   return {
     run_shell: tool({
       description:
-        'Executa um comando shell (bash) no ambiente da automação com todas as credenciais e variáveis de ambiente ($TRG_RUN_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, etc.) já carregadas.',
+        'Executa um comando shell (bash) no ambiente da automação com todas as credenciais e variáveis de ambiente ($TRG_RUN_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, $PGSERVICEFILE, $TRG_PG_DATABASES_JSON, etc.) já carregadas.',
       inputSchema: z.object({
         command: z.string().min(1).describe('Comando bash a executar.'),
         cwd: z

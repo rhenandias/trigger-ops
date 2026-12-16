@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileText,
   Image as ImageIcon,
   KeyRound,
   Loader2,
@@ -17,8 +18,9 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react'
-import { SelectionCountBadge } from '@/components/data-list-toolbar'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { DataListToolbar, SelectionCountBadge } from '@/components/data-list-toolbar'
+import { matchesSearchQuery } from '@/lib/list-filters'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -88,11 +90,48 @@ import {
 import {
   api,
   type ApiKeyItem,
+  type ArtifactExtensionRule,
+  type ArtifactSettingsConfig,
   type CreatedApiKey,
   type ManagedUser,
   type PromptTemplateConfig,
   type UserRole,
 } from '@/lib/api'
+
+const CLIENT_EXTENSION_HINTS: Record<
+  string,
+  { label: string; mimeType: string; isBinary: boolean }
+> = {
+  '.md': { label: 'Documento Markdown', mimeType: 'text/markdown', isBinary: false },
+  '.csv': { label: 'Tabela CSV', mimeType: 'text/csv', isBinary: false },
+  '.tsv': { label: 'Tabela TSV', mimeType: 'text/tab-separated-values', isBinary: false },
+  '.json': { label: 'Dados JSON', mimeType: 'application/json', isBinary: false },
+  '.jsonl': { label: 'JSON Lines (NDJSON)', mimeType: 'application/x-ndjson', isBinary: false },
+  '.sql': { label: 'Script / Consulta SQL', mimeType: 'application/sql', isBinary: false },
+  '.txt': { label: 'Texto Puro', mimeType: 'text/plain', isBinary: false },
+  '.log': { label: 'Arquivo de Log', mimeType: 'text/plain', isBinary: false },
+  '.yaml': { label: 'Configuração YAML', mimeType: 'application/yaml', isBinary: false },
+  '.yml': { label: 'Configuração YML', mimeType: 'application/yaml', isBinary: false },
+  '.xml': { label: 'Documento XML', mimeType: 'application/xml', isBinary: false },
+  '.html': { label: 'Documento HTML', mimeType: 'text/html', isBinary: false },
+  '.svg': { label: 'Gráfico Vetorial SVG', mimeType: 'image/svg+xml', isBinary: false },
+  '.xlsx': {
+    label: 'Planilha Excel (XLSX)',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    isBinary: true,
+  },
+  '.pdf': { label: 'Documento PDF', mimeType: 'application/pdf', isBinary: true },
+  '.png': { label: 'Imagem PNG', mimeType: 'image/png', isBinary: true },
+  '.jpg': { label: 'Imagem JPEG', mimeType: 'image/jpeg', isBinary: true },
+  '.jpeg': { label: 'Imagem JPEG', mimeType: 'image/jpeg', isBinary: true },
+  '.webp': { label: 'Imagem WebP', mimeType: 'image/webp', isBinary: true },
+  '.zip': { label: 'Arquivo Compactado ZIP', mimeType: 'application/zip', isBinary: true },
+  '.parquet': {
+    label: 'Dados Apache Parquet',
+    mimeType: 'application/vnd.apache.parquet',
+    isBinary: true,
+  },
+}
 
 const ROLE_LABELS: Record<UserRole, string> = {
   ADMIN: 'Administrador',
@@ -128,10 +167,6 @@ export function SettingsPage() {
   const [savingBrandingSlot, setSavingBrandingSlot] = useState<
     'colorTheme' | 'showLogin' | 'loginLogo' | 'menuExpanded' | 'menuCollapsed' | null
   >(null)
-  const [brandingMsg, setBrandingMsg] = useState<{
-    type: 'ok' | 'error'
-    text: string
-  } | null>(null)
   const loginLogoInputRef = useRef<HTMLInputElement | null>(null)
   const menuExpandedInputRef = useRef<HTMLInputElement | null>(null)
   const menuCollapsedInputRef = useRef<HTMLInputElement | null>(null)
@@ -141,8 +176,18 @@ export function SettingsPage() {
   const [promptDraft, setPromptDraft] = useState('')
   const [loadingPrompt, setLoadingPrompt] = useState(true)
   const [savingPrompt, setSavingPrompt] = useState(false)
-  const [promptMsg, setPromptMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
+
+  // Estado Artefatos (Extensões permitidas e tamanho máximo)
+  const [artifactsSettings, setArtifactsSettings] = useState<ArtifactSettingsConfig | null>(null)
+  const [loadingArtifactsSettings, setLoadingArtifactsSettings] = useState(true)
+  const [savingArtifactsSettings, setSavingArtifactsSettings] = useState(false)
+  const [maxSizeDraft, setMaxSizeDraft] = useState('25')
+  const [newExtInput, setNewExtInput] = useState('')
+  const [newExtLabel, setNewExtLabel] = useState('')
+  const [newExtMime, setNewExtMime] = useState('text/plain')
+  const [newExtBinary, setNewExtBinary] = useState<'text' | 'binary'>('text')
+  const [extensionSearch, setExtensionSearch] = useState('')
 
   // Estado API Keys
   const [keys, setKeys] = useState<ApiKeyItem[]>([])
@@ -153,7 +198,6 @@ export function SettingsPage() {
   const [creatingKey, setCreatingKey] = useState(false)
   const [createdKey, setCreatedKey] = useState<CreatedApiKey | null>(null)
   const [copied, setCopied] = useState(false)
-  const [keyError, setKeyError] = useState<string | null>(null)
 
   // Estado Usuários (ADMIN)
   const [users, setUsers] = useState<ManagedUser[]>([])
@@ -165,7 +209,6 @@ export function SettingsPage() {
   const [newUserPassword, setNewUserPassword] = useState('')
   const [newUserRole, setNewUserRole] = useState<UserRole>('OPERATOR')
   const [creatingUser, setCreatingUser] = useState(false)
-  const [userError, setUserError] = useState<string | null>(null)
 
   const keyIds = useMemo(() => keys.map((k) => k.id), [keys])
   const keysSelection = useRowSelection(keyIds, 'settings_apikeys')
@@ -186,25 +229,34 @@ export function SettingsPage() {
     [colorTheme],
   )
 
+  const filteredArtifactExtensions = useMemo(() => {
+    if (!artifactsSettings) return []
+    return artifactsSettings.extensions.filter((rule) =>
+      matchesSearchQuery(
+        extensionSearch,
+        rule.ext,
+        rule.ext.replace(/^\./, ''),
+        rule.label,
+        rule.mimeType,
+        rule.isBinary ? 'Binário' : 'Texto UTF-8',
+        rule.enabled ? 'Permitida Ativa' : 'Bloqueada Inativa',
+      ),
+    )
+  }, [artifactsSettings, extensionSearch])
+
   const handleSelectColorTheme = async (nextTheme: ColorThemeId) => {
     if (nextTheme === colorTheme) return
     setSavingBrandingSlot('colorTheme')
-    setBrandingMsg(null)
     try {
       await updateBranding({ colorTheme: nextTheme })
       const meta = COLOR_THEMES.find((t) => t.id === nextTheme)
-      setBrandingMsg({
-        type: 'ok',
-        text:
-          nextTheme === DEFAULT_COLOR_THEME
-            ? 'Tema de cores restaurado para o padrão do sistema.'
-            : `Tema de cores alterado para "${meta?.label || nextTheme}".`,
-      })
+      toastSuccess(
+        nextTheme === DEFAULT_COLOR_THEME
+          ? 'Tema de cores restaurado para o padrão do sistema.'
+          : `Tema de cores alterado para "${meta?.label || nextTheme}".`,
+      )
     } catch (err) {
-      setBrandingMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao atualizar tema de cores.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar tema de cores.')
     } finally {
       setSavingBrandingSlot(null)
     }
@@ -230,20 +282,15 @@ export function SettingsPage() {
 
   const handleToggleShowLoginLogo = async (checked: boolean) => {
     setSavingBrandingSlot('showLogin')
-    setBrandingMsg(null)
     try {
       await updateBranding({ showLoginLogo: checked })
-      setBrandingMsg({
-        type: 'ok',
-        text: checked
+      toastSuccess(
+        checked
           ? 'Exibição do logo ativada na tela de login.'
           : 'Logo ocultado na tela de login.',
-      })
+      )
     } catch (err) {
-      setBrandingMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao atualizar configuração.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar configuração.')
     } finally {
       setSavingBrandingSlot(null)
     }
@@ -258,30 +305,20 @@ export function SettingsPage() {
     if (!file) return
 
     setSavingBrandingSlot(slot)
-    setBrandingMsg(null)
     try {
       const dataUrl = await readFileAsDataUrl(file)
       if (slot === 'loginLogo') {
         await updateBranding({ loginLogoDataUrl: dataUrl })
-        setBrandingMsg({ type: 'ok', text: 'Logo da tela de login atualizado com sucesso.' })
+        toastSuccess('Logo da tela de login atualizado com sucesso.')
       } else if (slot === 'menuExpanded') {
         await updateBranding({ menuExpandedLogoDataUrl: dataUrl })
-        setBrandingMsg({
-          type: 'ok',
-          text: 'Logo do menu (versão expandida) atualizado com sucesso.',
-        })
+        toastSuccess('Logo do menu (versão expandida) atualizado com sucesso.')
       } else {
         await updateBranding({ menuCollapsedLogoDataUrl: dataUrl })
-        setBrandingMsg({
-          type: 'ok',
-          text: 'Logo do menu (versão comprimida) atualizado com sucesso.',
-        })
+        toastSuccess('Logo do menu (versão comprimida) atualizado com sucesso.')
       }
     } catch (err) {
-      setBrandingMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao enviar imagem.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao enviar imagem.')
     } finally {
       setSavingBrandingSlot(null)
     }
@@ -291,32 +328,19 @@ export function SettingsPage() {
     slot: 'loginLogo' | 'menuExpanded' | 'menuCollapsed',
   ) => {
     setSavingBrandingSlot(slot)
-    setBrandingMsg(null)
     try {
       if (slot === 'loginLogo') {
         await updateBranding({ loginLogoDataUrl: null })
-        setBrandingMsg({
-          type: 'ok',
-          text: 'Logo da tela de login restaurado para o padrão do sistema.',
-        })
+        toastSuccess('Logo da tela de login restaurado para o padrão do sistema.')
       } else if (slot === 'menuExpanded') {
         await updateBranding({ menuExpandedLogoDataUrl: null })
-        setBrandingMsg({
-          type: 'ok',
-          text: 'Logo do menu (versão expandida) restaurado para o padrão do sistema.',
-        })
+        toastSuccess('Logo do menu (versão expandida) restaurado para o padrão do sistema.')
       } else {
         await updateBranding({ menuCollapsedLogoDataUrl: null })
-        setBrandingMsg({
-          type: 'ok',
-          text: 'Logo do menu (versão comprimida) restaurado para o padrão do sistema.',
-        })
+        toastSuccess('Logo do menu (versão comprimida) restaurado para o padrão do sistema.')
       }
     } catch (err) {
-      setBrandingMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao restaurar imagem padrão.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao restaurar imagem padrão.')
     } finally {
       setSavingBrandingSlot(null)
     }
@@ -328,7 +352,7 @@ export function SettingsPage() {
       const data = await api.listApiKeys()
       setKeys(data)
     } catch (err) {
-      setKeyError(err instanceof Error ? err.message : 'Erro ao carregar API Keys.')
+      toastError(err instanceof Error ? err.message : 'Erro ao carregar API Keys.')
     } finally {
       setLoadingKeys(false)
     }
@@ -341,7 +365,7 @@ export function SettingsPage() {
       const data = await api.listUsers()
       setUsers(data)
     } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Erro ao carregar usuários.')
+      toastError(err instanceof Error ? err.message : 'Erro ao carregar usuários.')
     } finally {
       setLoadingUsers(false)
     }
@@ -354,37 +378,184 @@ export function SettingsPage() {
       setPromptConfig(cfg)
       setPromptDraft(cfg.template)
     } catch (err) {
-      setPromptMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao carregar modelo de prompt.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao carregar modelo de prompt.')
     } finally {
       setLoadingPrompt(false)
+    }
+  }
+
+  const loadArtifactsSettings = async () => {
+    setLoadingArtifactsSettings(true)
+    try {
+      const cfg = await api.getArtifactsSettings()
+      setArtifactsSettings(cfg)
+      setMaxSizeDraft(String(cfg.maxFileSizeMb))
+    } catch (err) {
+      toastError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao carregar configurações de artefatos.',
+      )
+    } finally {
+      setLoadingArtifactsSettings(false)
     }
   }
 
   useEffect(() => {
     loadKeys()
     loadPromptTemplate()
+    loadArtifactsSettings()
     if (isAdmin) {
       loadUsers()
     }
   }, [isAdmin])
 
+  const handleNewExtChange = (raw: string) => {
+    setNewExtInput(raw)
+    const clean = raw.trim().toLowerCase()
+    if (!clean) return
+    const normalized = clean.startsWith('.') ? clean : `.${clean}`
+    const hint = CLIENT_EXTENSION_HINTS[normalized]
+    if (hint) {
+      setNewExtLabel(hint.label)
+      setNewExtMime(hint.mimeType)
+      setNewExtBinary(hint.isBinary ? 'binary' : 'text')
+    } else if (!newExtLabel) {
+      setNewExtMime('text/plain')
+    }
+  }
+
+  const serializeExtensionsPayload = (list: ArtifactExtensionRule[]) =>
+    list.map(({ ext, label, mimeType, isBinary, enabled }) => ({
+      ext,
+      label,
+      mimeType,
+      isBinary,
+      enabled,
+    }))
+
+  const handleToggleExtension = async (targetExt: string, nextEnabled: boolean) => {
+    if (!artifactsSettings || !isAdmin) return
+    setSavingArtifactsSettings(true)
+    const nextList = artifactsSettings.extensions.map((item) =>
+      item.ext === targetExt ? { ...item, enabled: nextEnabled } : item,
+    )
+    try {
+      const updated = await api.updateArtifactsSettings({
+        extensions: serializeExtensionsPayload(nextList),
+      })
+      setArtifactsSettings(updated)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar extensão.')
+    } finally {
+      setSavingArtifactsSettings(false)
+    }
+  }
+
+  const handleAddExtension = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!artifactsSettings || !isAdmin) return
+    const raw = newExtInput.trim().toLowerCase()
+    if (!raw) return
+    const normalized = raw.startsWith('.') ? raw : `.${raw}`
+    if (artifactsSettings.extensions.some((item) => item.ext === normalized)) {
+      toastError(`A extensão "${normalized}" já está cadastrada na lista abaixo.`)
+      return
+    }
+
+    setSavingArtifactsSettings(true)
+    const fallbackUpper = normalized.replace(/^\./, '').toUpperCase()
+    const newRule: ArtifactExtensionRule = {
+      ext: normalized,
+      label: newExtLabel.trim() || `Arquivo ${fallbackUpper}`,
+      mimeType:
+        newExtMime.trim() ||
+        (newExtBinary === 'binary' ? 'application/octet-stream' : 'text/plain'),
+      isBinary: newExtBinary === 'binary',
+      enabled: true,
+    }
+
+    try {
+      const updated = await api.updateArtifactsSettings({
+        extensions: serializeExtensionsPayload([...artifactsSettings.extensions, newRule]),
+      })
+      setArtifactsSettings(updated)
+      setNewExtInput('')
+      setNewExtLabel('')
+      setNewExtMime('text/plain')
+      setNewExtBinary('text')
+      toastSuccess(`Extensão "${normalized}" adicionada e habilitada.`)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao adicionar extensão.')
+    } finally {
+      setSavingArtifactsSettings(false)
+    }
+  }
+
+  const handleRemoveExtension = async (targetExt: string) => {
+    if (!artifactsSettings || !isAdmin) return
+    setSavingArtifactsSettings(true)
+    try {
+      const updated = await api.updateArtifactsSettings({
+        extensions: serializeExtensionsPayload(
+          artifactsSettings.extensions.filter((item) => item.ext !== targetExt),
+        ),
+      })
+      setArtifactsSettings(updated)
+      toastSuccess(`Extensão "${targetExt}" removida da lista.`)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao remover extensão.')
+    } finally {
+      setSavingArtifactsSettings(false)
+    }
+  }
+
+  const handleSaveMaxArtifactSize = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!isAdmin) return
+    const parsed = parseInt(maxSizeDraft, 10)
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 200) {
+      toastError('Informe um limite entre 1 MB e 200 MB.')
+      return
+    }
+    setSavingArtifactsSettings(true)
+    try {
+      const updated = await api.updateArtifactsSettings({ maxFileSizeMb: parsed })
+      setArtifactsSettings(updated)
+      setMaxSizeDraft(String(updated.maxFileSizeMb))
+      toastSuccess(`Limite máximo atualizado para ${updated.maxFileSizeMb} MB por arquivo.`)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao salvar limite de tamanho.')
+    } finally {
+      setSavingArtifactsSettings(false)
+    }
+  }
+
+  const handleResetArtifactsSettings = async () => {
+    if (!isAdmin) return
+    setSavingArtifactsSettings(true)
+    try {
+      const updated = await api.updateArtifactsSettings({ resetToDefault: true })
+      setArtifactsSettings(updated)
+      setMaxSizeDraft(String(updated.maxFileSizeMb))
+      toastSuccess('Configurações de artefatos restauradas para o padrão do sistema.')
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao restaurar padrões.')
+    } finally {
+      setSavingArtifactsSettings(false)
+    }
+  }
+
   const handleSavePromptTemplate = async (e: FormEvent) => {
     e.preventDefault()
     setSavingPrompt(true)
-    setPromptMsg(null)
     try {
       const updated = await api.updatePromptTemplate(promptDraft)
       setPromptConfig(updated)
       setPromptDraft(updated.template)
-      setPromptMsg({ type: 'ok', text: 'Modelo global de prompt salvo com sucesso.' })
+      toastSuccess('Modelo global de prompt salvo com sucesso.')
     } catch (err) {
-      setPromptMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao salvar modelo de prompt.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao salvar modelo de prompt.')
     } finally {
       setSavingPrompt(false)
     }
@@ -392,17 +563,13 @@ export function SettingsPage() {
 
   const handleResetPromptTemplate = async () => {
     setSavingPrompt(true)
-    setPromptMsg(null)
     try {
       const updated = await api.updatePromptTemplate(null)
       setPromptConfig(updated)
       setPromptDraft(updated.template)
-      setPromptMsg({ type: 'ok', text: 'Modelo global restaurado para o padrão.' })
+      toastSuccess('Modelo global restaurado para o padrão.')
     } catch (err) {
-      setPromptMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao restaurar modelo.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao restaurar modelo.')
     } finally {
       setSavingPrompt(false)
     }
@@ -429,15 +596,15 @@ export function SettingsPage() {
     e.preventDefault()
     if (!newKeyName.trim()) return
     setCreatingKey(true)
-    setKeyError(null)
     try {
       const created = await api.createApiKey(newKeyName.trim())
       setCreatedKey(created)
       setNewKeyName('')
       setKeyDialogOpen(false)
       await loadKeys()
+      toastSuccess('API Key criada com sucesso.')
     } catch (err) {
-      setKeyError(err instanceof Error ? err.message : 'Erro ao criar API Key.')
+      toastError(err instanceof Error ? err.message : 'Erro ao criar API Key.')
     } finally {
       setCreatingKey(false)
     }
@@ -448,8 +615,9 @@ export function SettingsPage() {
       await api.revokeApiKey(id)
       keysSelection.removeSelected(id)
       await loadKeys()
+      toastSuccess('API Key revogada com sucesso.')
     } catch (err) {
-      setKeyError(err instanceof Error ? err.message : 'Erro ao revogar API Key.')
+      toastError(err instanceof Error ? err.message : 'Erro ao revogar API Key.')
     }
   }
 
@@ -462,7 +630,6 @@ export function SettingsPage() {
   const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault()
     setCreatingUser(true)
-    setUserError(null)
     try {
       await api.createUser({
         name: newUserName.trim(),
@@ -476,41 +643,41 @@ export function SettingsPage() {
       setNewUserRole('OPERATOR')
       setUserDialogOpen(false)
       await loadUsers()
+      toastSuccess('Usuário cadastrado com sucesso.')
     } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Erro ao cadastrar usuário.')
+      toastError(err instanceof Error ? err.message : 'Erro ao cadastrar usuário.')
     } finally {
       setCreatingUser(false)
     }
   }
 
   const handleToggleUserActive = async (target: ManagedUser, nextActive: boolean) => {
-    setUserError(null)
     try {
       await api.updateUser(target.id, { isActive: nextActive })
       await loadUsers()
     } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Erro ao atualizar status do usuário.')
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar status do usuário.')
     }
   }
 
   const handleChangeUserRole = async (target: ManagedUser, nextRole: UserRole) => {
-    setUserError(null)
     try {
       await api.updateUser(target.id, { role: nextRole })
       await loadUsers()
+      toastSuccess('Perfil do usuário atualizado.')
     } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Erro ao alterar perfil do usuário.')
+      toastError(err instanceof Error ? err.message : 'Erro ao alterar perfil do usuário.')
     }
   }
 
   const handleDeleteUser = async (id: string) => {
-    setUserError(null)
     try {
       await api.deleteUser(id)
       usersSelection.removeSelected(id)
       await loadUsers()
+      toastSuccess('Usuário removido com sucesso.')
     } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Erro ao remover usuário.')
+      toastError(err instanceof Error ? err.message : 'Erro ao remover usuário.')
     }
   }
 
@@ -519,7 +686,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Configurações</h1>
         <p className="text-sm text-muted-foreground">
-          Gerencie chaves de API, modelo global de prompt, identidade visual (White Label) e usuários do sistema.
+          Gerencie preferências globais, parâmetros operacionais, personalização e controle de acesso da plataforma.
         </p>
       </div>
 
@@ -540,6 +707,10 @@ export function SettingsPage() {
             <Sparkles className="size-4 text-violet-600 dark:text-violet-400" />
             Prompt Global
           </TabsTrigger>
+          <TabsTrigger value="artifacts" className="gap-2">
+            <FileText className="size-4 text-indigo-600 dark:text-indigo-400" />
+            Artefatos
+          </TabsTrigger>
           <TabsTrigger value="branding" className="gap-2">
             <Palette className="size-4 text-pink-600 dark:text-pink-400" />
             Identidade Visual
@@ -553,13 +724,6 @@ export function SettingsPage() {
         </TabsList>
 
         <TabsContent value="api-keys" className="space-y-4">
-          {keyError && (
-            <Alert variant="destructive">
-              <AlertTitle>Erro</AlertTitle>
-              <AlertDescription>{keyError}</AlertDescription>
-            </Alert>
-          )}
-
           <Dialog
             open={Boolean(createdKey)}
             onOpenChange={(open) => {
@@ -881,12 +1045,6 @@ export function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="prompt" className="space-y-4">
-          {promptMsg && (
-            <Alert variant={promptMsg.type === 'error' ? 'destructive' : 'default'}>
-              <AlertDescription>{promptMsg.text}</AlertDescription>
-            </Alert>
-          )}
-
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -947,16 +1105,36 @@ export function SettingsPage() {
 
                   {isAdmin ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={savingPrompt || !promptConfig?.isCustom}
-                        onClick={handleResetPromptTemplate}
-                      >
-                        <RotateCcw className="mr-2 size-4" />
-                        Restaurar padrão
-                      </Button>
+                      <AlertDialog>
+                        <AlertDialogTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingPrompt || !promptConfig?.isCustom}
+                            >
+                              <RotateCcw className="mr-2 size-4" />
+                              Restaurar padrão
+                            </Button>
+                          }
+                        />
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>Restaurar modelo global de prompt?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              O template personalizado atual será removido e substituído pelo
+                              envelope padrão do sistema.
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                            <AlertDialogAction onClick={handleResetPromptTemplate}>
+                              Restaurar padrão
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
                       <Button type="submit" size="sm" disabled={savingPrompt}>
                         <Save className="mr-2 size-4" />
                         {savingPrompt ? 'Salvando...' : 'Salvar modelo'}
@@ -974,12 +1152,6 @@ export function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="branding" className="space-y-4">
-          {brandingMsg && (
-            <Alert variant={brandingMsg.type === 'error' ? 'destructive' : 'default'}>
-              <AlertDescription>{brandingMsg.text}</AlertDescription>
-            </Alert>
-          )}
-
           {loadingBranding ? (
             <LoadingState compact />
           ) : (
@@ -1227,16 +1399,40 @@ export function SettingsPage() {
                           </Button>
 
                           {branding.loginLogoDataUrl && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={savingBrandingSlot !== null}
-                              onClick={() => handleResetBrandingImage('loginLogo')}
-                            >
-                              <RotateCcw className="mr-2 size-4" />
-                              Remover e restaurar padrão
-                            </Button>
+                            <AlertDialog>
+                              <AlertDialogTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={savingBrandingSlot !== null}
+                                  >
+                                    <RotateCcw className="mr-2 size-4" />
+                                    Remover e restaurar padrão
+                                  </Button>
+                                }
+                              />
+                              <AlertDialogContent>
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>
+                                    Remover logotipo personalizado da tela de login?
+                                  </AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    A imagem enviada será removida e o logotipo original do sistema
+                                    voltará a ser exibido na tela de login.
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                  <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                  <AlertDialogAction
+                                    onClick={() => handleResetBrandingImage('loginLogo')}
+                                  >
+                                    Remover imagem
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
                           )}
                         </div>
                       ) : (
@@ -1316,16 +1512,41 @@ export function SettingsPage() {
                                 Enviar imagem
                               </Button>
                               {branding.menuExpandedLogoDataUrl && (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={savingBrandingSlot !== null}
-                                  onClick={() => handleResetBrandingImage('menuExpanded')}
-                                >
-                                  <RotateCcw className="mr-2 size-4" />
-                                  Restaurar padrão
-                                </Button>
+                                <AlertDialog>
+                                  <AlertDialogTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={savingBrandingSlot !== null}
+                                      >
+                                        <RotateCcw className="mr-2 size-4" />
+                                        Restaurar padrão
+                                      </Button>
+                                    }
+                                  />
+                                  <AlertDialogContent>
+                                    <AlertDialogHeader>
+                                      <AlertDialogTitle>
+                                        Remover logotipo personalizado do menu expandido?
+                                      </AlertDialogTitle>
+                                      <AlertDialogDescription>
+                                        A imagem personalizada será removida e o ícone padrão do
+                                        sistema voltará a ser utilizado quando o menu lateral estiver
+                                        aberto.
+                                      </AlertDialogDescription>
+                                    </AlertDialogHeader>
+                                    <AlertDialogFooter>
+                                      <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                      <AlertDialogAction
+                                        onClick={() => handleResetBrandingImage('menuExpanded')}
+                                      >
+                                        Remover imagem
+                                      </AlertDialogAction>
+                                    </AlertDialogFooter>
+                                  </AlertDialogContent>
+                                </AlertDialog>
                               )}
                             </div>
                           )}
@@ -1386,16 +1607,41 @@ export function SettingsPage() {
                                 Enviar imagem
                               </Button>
                               {branding.menuCollapsedLogoDataUrl && (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={savingBrandingSlot !== null}
-                                  onClick={() => handleResetBrandingImage('menuCollapsed')}
-                                >
-                                  <RotateCcw className="mr-2 size-4" />
-                                  Restaurar padrão
-                                </Button>
+                                <AlertDialog>
+                                  <AlertDialogTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={savingBrandingSlot !== null}
+                                      >
+                                        <RotateCcw className="mr-2 size-4" />
+                                        Restaurar padrão
+                                      </Button>
+                                    }
+                                  />
+                                  <AlertDialogContent>
+                                    <AlertDialogHeader>
+                                      <AlertDialogTitle>
+                                        Remover logotipo personalizado do menu comprimido?
+                                      </AlertDialogTitle>
+                                      <AlertDialogDescription>
+                                        A imagem personalizada será removida e o ícone padrão do
+                                        sistema voltará a ser utilizado quando o menu lateral estiver
+                                        recolhido.
+                                      </AlertDialogDescription>
+                                    </AlertDialogHeader>
+                                    <AlertDialogFooter>
+                                      <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                      <AlertDialogAction
+                                        onClick={() => handleResetBrandingImage('menuCollapsed')}
+                                      >
+                                        Remover imagem
+                                      </AlertDialogAction>
+                                    </AlertDialogFooter>
+                                  </AlertDialogContent>
+                                </AlertDialog>
                               )}
                             </div>
                           )}
@@ -1411,13 +1657,6 @@ export function SettingsPage() {
 
         {isAdmin && (
           <TabsContent value="users" className="space-y-4">
-            {userError && (
-              <Alert variant="destructive">
-                <AlertTitle>Erro</AlertTitle>
-                <AlertDescription>{userError}</AlertDescription>
-              </Alert>
-            )}
-
             <Card>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
                 <div>
@@ -1734,6 +1973,317 @@ export function SettingsPage() {
             </Card>
           </TabsContent>
         )}
+
+        <TabsContent value="artifacts" className="space-y-4">
+          {loadingArtifactsSettings || !artifactsSettings ? (
+            <Card>
+              <CardContent className="py-8">
+                <LoadingState compact />
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <Card>
+                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-base">
+                      Armazenamento e Limite de Artefatos
+                    </CardTitle>
+                    <CardDescription>
+                      Defina o tamanho máximo permitido para os arquivos gerados como artefatos nas
+                      execuções.
+                    </CardDescription>
+                  </div>
+                  {isAdmin && artifactsSettings.isCustom && (
+                    <AlertDialog>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingArtifactsSettings}
+                          >
+                            <RotateCcw className="mr-1.5 size-3.5" />
+                            Restaurar padrões
+                          </Button>
+                        }
+                      />
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>
+                            Restaurar padrões de artefatos?
+                          </AlertDialogTitle>
+                          <AlertDialogDescription>
+                            Todas as extensões personalizadas adicionadas e os ajustes de permissão
+                            ou limite máximo serão descartados, retornando à configuração original
+                            do sistema.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                          <AlertDialogAction onClick={handleResetArtifactsSettings}>
+                            Restaurar padrões
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </CardHeader>
+                <CardContent>
+                  <form
+                    onSubmit={handleSaveMaxArtifactSize}
+                    className="flex flex-wrap items-end gap-3"
+                  >
+                    <div className="w-full space-y-1.5 sm:w-72">
+                      <Label htmlFor="artifacts-max-mb" className="whitespace-nowrap">
+                        Tamanho máximo por arquivo (MB)
+                      </Label>
+                      <Input
+                        id="artifacts-max-mb"
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={maxSizeDraft}
+                        onChange={(e) => setMaxSizeDraft(e.target.value)}
+                        disabled={!isAdmin || savingArtifactsSettings}
+                        required
+                      />
+                    </div>
+                    {isAdmin && (
+                      <Button type="submit" size="sm" disabled={savingArtifactsSettings}>
+                        <Save className="mr-1.5 size-3.5" />
+                        Salvar limite
+                      </Button>
+                    )}
+                  </form>
+                </CardContent>
+              </Card>
+
+              {isAdmin && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Adicionar Nova Extensão</CardTitle>
+                    <CardDescription>
+                      Cadastre novos formatos de arquivo que os agentes e automações poderão gerar
+                      como artefatos.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <form
+                      onSubmit={handleAddExtension}
+                      className="grid gap-3 sm:grid-cols-12 sm:items-end"
+                    >
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="new-ext-code">Extensão</Label>
+                        <Input
+                          id="new-ext-code"
+                          placeholder=".csv ou .parquet"
+                          value={newExtInput}
+                          onChange={(e) => handleNewExtChange(e.target.value)}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          className="font-mono text-xs"
+                          required
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-4">
+                        <Label htmlFor="new-ext-label">Descrição</Label>
+                        <Input
+                          id="new-ext-label"
+                          placeholder="Ex: Dados Apache Parquet"
+                          value={newExtLabel}
+                          onChange={(e) => setNewExtLabel(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-3">
+                        <Label htmlFor="new-ext-mime">MIME Type</Label>
+                        <Input
+                          id="new-ext-mime"
+                          placeholder="text/csv"
+                          value={newExtMime}
+                          onChange={(e) => setNewExtMime(e.target.value)}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          className="font-mono text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-3">
+                        <Label htmlFor="new-ext-mode">Modo do arquivo</Label>
+                        <Select
+                          value={newExtBinary}
+                          onValueChange={(val) => {
+                            if (val === 'text' || val === 'binary') {
+                              setNewExtBinary(val)
+                              if (val === 'binary' && newExtMime === 'text/plain') {
+                                setNewExtMime('application/octet-stream')
+                              }
+                            }
+                          }}
+                        >
+                          <SelectTrigger id="new-ext-mode" className="w-full">
+                            <SelectValue>
+                              {newExtBinary === 'binary'
+                                ? 'Binário (XLSX, PDF, ZIP...)'
+                                : 'Texto UTF-8 (MD, CSV, JSON...)'}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="text">
+                              Texto UTF-8 (sanitizado e pré-visualizável)
+                            </SelectItem>
+                            <SelectItem value="binary">
+                              Binário (preservado byte a byte para download)
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="sm:col-span-12 flex justify-end">
+                        <Button type="submit" size="sm" disabled={savingArtifactsSettings}>
+                          <Plus className="mr-1.5 size-4" />
+                          Adicionar extensão
+                        </Button>
+                      </div>
+                    </form>
+                  </CardContent>
+                </Card>
+              )}
+
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-base">
+                        Extensões Permitidas para Geração de Artefatos
+                      </CardTitle>
+                      <CardDescription>
+                        Apenas as extensões habilitadas na lista abaixo podem ser geradas pelos
+                        agentes de IA e disponibilizadas ao final das execuções.
+                      </CardDescription>
+                    </div>
+                    <Badge variant="secondary">
+                      {artifactsSettings.extensions.filter((e) => e.enabled).length} de{' '}
+                      {artifactsSettings.extensions.length} ativas
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <DataListToolbar
+                    searchValue={extensionSearch}
+                    onSearchChange={setExtensionSearch}
+                    searchPlaceholder="Buscar extensão, descrição ou MIME (ex: csv, json)..."
+                    searchAriaLabel="Buscar extensão de artefato"
+                  />
+
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Extensão</TableHead>
+                        <TableHead>Descrição</TableHead>
+                        <TableHead>Tipo / MIME</TableHead>
+                        <TableHead>Permitida</TableHead>
+                        {isAdmin && <TableHead className="text-right">Ações</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredArtifactExtensions.length === 0 ? (
+                        <TableRow>
+                          <TableCell
+                            colSpan={isAdmin ? 5 : 4}
+                            className="py-8 text-center text-sm text-muted-foreground"
+                          >
+                            Nenhuma extensão encontrada para &ldquo;{extensionSearch.trim()}&rdquo;.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        filteredArtifactExtensions.map((rule) => (
+                          <TableRow key={rule.ext}>
+                            <TableCell className="font-mono text-xs font-semibold">
+                              <Badge variant={rule.enabled ? 'default' : 'outline'} className="font-mono">
+                                {rule.ext}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-sm font-medium">{rule.label}</TableCell>
+                            <TableCell className="text-xs text-muted-foreground">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge variant="secondary" className="text-[10px]">
+                                  {rule.isBinary ? 'Binário' : 'Texto UTF-8'}
+                                </Badge>
+                                <span className="font-mono">{rule.mimeType}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <Switch
+                                  checked={rule.enabled}
+                                  disabled={!isAdmin || savingArtifactsSettings}
+                                  onCheckedChange={(checked) =>
+                                    handleToggleExtension(rule.ext, checked)
+                                  }
+                                  aria-label={`Permitir geração de artefatos ${rule.ext}`}
+                                />
+                                <span className="text-xs text-muted-foreground">
+                                  {rule.enabled ? 'Permitida' : 'Bloqueada'}
+                                </span>
+                              </div>
+                            </TableCell>
+                            {isAdmin && (
+                              <TableCell className="text-right">
+                                <AlertDialog>
+                                  <AlertDialogTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        disabled={savingArtifactsSettings}
+                                        className="text-destructive hover:text-destructive"
+                                        title={`Remover extensão ${rule.ext}`}
+                                        aria-label={`Remover extensão ${rule.ext}`}
+                                      >
+                                        <Trash2 className="size-4" />
+                                      </Button>
+                                    }
+                                  />
+                                  <AlertDialogContent>
+                                    <AlertDialogHeader>
+                                      <AlertDialogTitle>
+                                        Remover extensão {rule.ext}?
+                                      </AlertDialogTitle>
+                                      <AlertDialogDescription>
+                                        A extensão <strong>{rule.ext}</strong> ({rule.label}) será
+                                        removida da lista e deixará de ser permitida na geração de
+                                        artefatos pelas execuções.
+                                      </AlertDialogDescription>
+                                    </AlertDialogHeader>
+                                    <AlertDialogFooter>
+                                      <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                      <AlertDialogAction
+                                        onClick={() => handleRemoveExtension(rule.ext)}
+                                      >
+                                        Remover
+                                      </AlertDialogAction>
+                                    </AlertDialogFooter>
+                                  </AlertDialogContent>
+                                </AlertDialog>
+                              </TableCell>
+                            )}
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </TabsContent>
       </Tabs>
     </div>
   )
