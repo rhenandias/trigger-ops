@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gzip \
     jq \
     openssh-client \
+    poppler-utils \
     python3 \
     tar \
     unzip \
@@ -46,7 +47,7 @@ ENV HOME=/home/node
 ENV NPM_CONFIG_PREFIX=/home/node/.local
 ENV PATH="/home/node/.local/bin:${PATH}"
 
-RUN mkdir -p /home/node/.local/bin /home/node/.cache /tmp/runs /data/repos /data/artifacts \
+RUN mkdir -p /home/node/.local/bin /home/node/.cache /tmp/runs /data/repos /data/artifacts/_attachments \
     && chmod 1777 /tmp/runs \
     && chown -R node:node /home/node /data/repos /data/artifacts /app
 

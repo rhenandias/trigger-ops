@@ -75,6 +75,11 @@ class PreviewPromptDto {
   channelIds?: string[];
 
   @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  attachmentIds?: string[];
+
+  @IsOptional()
   @IsEnum(RepositoryAccessMode)
   repositoryAccessMode?: RepositoryAccessMode;
 
@@ -151,6 +156,28 @@ class UpdateArtifactsSettingsDto {
   resetToDefault?: boolean;
 }
 
+class UpdateAttachmentsSettingsDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(200)
+  maxFileSizeMb?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  persistExecutionAttachments?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ArtifactExtensionRuleDto)
+  extensions?: ArtifactExtensionRuleDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  resetToDefault?: boolean;
+}
+
 @ApiTags('Settings')
 @ApiBearerAuth()
 @Controller('settings')
@@ -205,5 +232,22 @@ export class SettingsController {
   })
   updateArtifactsConfig(@Body() dto: UpdateArtifactsSettingsDto) {
     return this.settingsService.updateArtifactsConfig(dto);
+  }
+
+  @Get('attachments')
+  @ApiOperation({
+    summary: 'Retorna as extensões permitidas, política de retenção e limite de tamanho para anexos de entrada',
+  })
+  getAttachmentsConfig() {
+    return this.settingsService.getAttachmentsConfig();
+  }
+
+  @Put('attachments')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Atualiza as extensões permitidas, política de retenção e limite de tamanho para anexos de entrada',
+  })
+  updateAttachmentsConfig(@Body() dto: UpdateAttachmentsSettingsDto) {
+    return this.settingsService.updateAttachmentsConfig(dto);
   }
 }

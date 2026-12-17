@@ -5,6 +5,19 @@ export interface AiProviderRuntimeConfig {
   baseUrl?: string;
 }
 
+export interface AiInputAttachment {
+  id: string;
+  filename: string;
+  runtimeFilename: string;
+  runtimePath: string;
+  extractedTextPath: string | null;
+  mimeType: string;
+  extension: string;
+  sizeBytes: number;
+  isBinary: boolean;
+  origin: string;
+}
+
 export interface AiExecutionRequest {
   prompt: string;
   model?: string | null;
@@ -13,6 +26,7 @@ export interface AiExecutionRequest {
   timeoutSec: number;
   settings?: Record<string, unknown>;
   config?: AiProviderRuntimeConfig;
+  attachments?: AiInputAttachment[];
   abortSignal?: AbortSignal;
   onLogLine: (line: string) => void;
   onSpawn?: (child: ChildProcess) => void;

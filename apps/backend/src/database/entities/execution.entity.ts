@@ -14,6 +14,7 @@ import {
   RepositoryAccessMode,
   RepositoryPermission,
 } from './automation.entity';
+import { ExecutionAttachment } from './attachment.entity';
 import { ExecutionArtifact } from './execution-artifact.entity';
 import { NotificationChannel } from './notification-channel.entity';
 
@@ -45,6 +46,7 @@ export interface PlaygroundExecutionConfig {
   }>;
   artifactsEnabled?: boolean;
   artifactsPublicByDefault?: boolean;
+  attachmentIds?: string[];
 }
 
 export enum ExecutionStatus {
@@ -129,6 +131,9 @@ export class Execution {
 
   @OneToMany(() => ExecutionArtifact, (artifact) => artifact.execution)
   artifacts: ExecutionArtifact[];
+
+  @OneToMany(() => ExecutionAttachment, (attachment) => attachment.execution)
+  attachments: ExecutionAttachment[];
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
