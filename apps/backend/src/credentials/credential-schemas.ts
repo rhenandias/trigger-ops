@@ -3,13 +3,92 @@ import { CredentialType } from '../database/entities';
 export interface CredentialFieldSchema {
   name: string;
   label: string;
-  inputType: 'text' | 'password' | 'textarea' | 'number' | 'select';
+  inputType:
+    | 'text'
+    | 'password'
+    | 'textarea'
+    | 'number'
+    | 'select'
+    | 'switch'
+    | 'credential_select';
   required: boolean;
   isSecret: boolean;
   placeholder?: string;
   defaultValue?: string;
+  helpText?: string;
+  colSpan?: 1 | 2;
+  credentialTypeFilter?: CredentialType;
   options?: { value: string; label: string }[];
   visibleWhen?: { field: string; equals: string };
+}
+
+export interface ParsedPostgresUri {
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  sslMode: string;
+  extraParams: Record<string, string>;
+}
+
+export function parsePostgresConnectionUri(rawUri: string): ParsedPostgresUri {
+  const trimmed = rawUri.trim();
+  if (!/^postgres(?:ql)?:\/\//i.test(trimmed)) {
+    throw new Error(
+      'A string de conexão deve iniciar com "postgresql://" ou "postgres://".',
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('String de conexão PostgreSQL inválida (formato de URI malformado).');
+  }
+
+  const queryHost = parsed.searchParams.get('host')?.trim() || '';
+  const rawHostname = parsed.hostname.replace(/^\[|\]$/g, '').trim();
+  const host = rawHostname || queryHost;
+  if (!host) {
+    throw new Error('A string de conexão PostgreSQL precisa informar o host do banco.');
+  }
+
+  const portStr = parsed.port || parsed.searchParams.get('port') || '5432';
+  const port = parseInt(portStr, 10);
+  if (!Number.isFinite(port) || port < 1 || port > 65535) {
+    throw new Error(`Porta inválida na string de conexão PostgreSQL: "${portStr}".`);
+  }
+
+  const rawPathDb = parsed.pathname.replace(/^\/+/, '').trim();
+  const database =
+    (rawPathDb ? decodeURIComponent(rawPathDb) : '') ||
+    parsed.searchParams.get('dbname')?.trim() ||
+    'postgres';
+  const username =
+    (parsed.username ? decodeURIComponent(parsed.username) : '') ||
+    parsed.searchParams.get('user')?.trim() ||
+    'postgres';
+  const password = parsed.password ? decodeURIComponent(parsed.password) : '';
+  const sslMode = (parsed.searchParams.get('sslmode') || 'prefer').trim();
+
+  const extraParams: Record<string, string> = {};
+  parsed.searchParams.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (!['host', 'port', 'dbname', 'user', 'password', 'sslmode'].includes(lower)) {
+      extraParams[key] = value;
+    }
+  });
+
+  return {
+    host,
+    port,
+    database,
+    username,
+    password,
+    sslMode,
+    extraParams,
+  };
 }
 
 export function normalizeN8nBaseUrl(rawUrl: string): string {
@@ -88,6 +167,157 @@ export const CREDENTIAL_TYPE_SCHEMAS: CredentialTypeSchema[] = [
         required: false,
         isSecret: true,
         placeholder: '••••••••',
+      },
+    ],
+  },
+  {
+    type: CredentialType.POSTGRESQL,
+    label: 'PostgreSQL',
+    description:
+      'Conexão direta ou via túnel SSH a bancos PostgreSQL (via campos separados ou URI) com suporte nativo ao cliente psql e proteção Somente Leitura.',
+    fields: [
+      {
+        name: 'connectionMode',
+        label: 'Modo de configuração',
+        inputType: 'select',
+        required: true,
+        isSecret: false,
+        defaultValue: 'fields',
+        colSpan: 2,
+        options: [
+          {
+            value: 'fields',
+            label: 'Campos separados (Host, Porta, Banco, Usuário e Senha)',
+          },
+          {
+            value: 'uri',
+            label: 'String de conexão completa (URI postgresql://...)',
+          },
+        ],
+      },
+      {
+        name: 'host',
+        label: 'Host / Endereço',
+        inputType: 'text',
+        required: true,
+        isSecret: false,
+        colSpan: 1,
+        placeholder: 'db.dominio.com.br ou 127.0.0.1',
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'port',
+        label: 'Porta',
+        inputType: 'number',
+        required: false,
+        isSecret: false,
+        defaultValue: '5432',
+        colSpan: 1,
+        placeholder: '5432',
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'database',
+        label: 'Banco de dados (Database)',
+        inputType: 'text',
+        required: true,
+        isSecret: false,
+        colSpan: 1,
+        placeholder: 'postgres ou app_prod',
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'username',
+        label: 'Usuário',
+        inputType: 'text',
+        required: true,
+        isSecret: false,
+        colSpan: 1,
+        placeholder: 'postgres ou app_readonly',
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'password',
+        label: 'Senha do banco',
+        inputType: 'password',
+        required: false,
+        isSecret: true,
+        colSpan: 2,
+        placeholder: '••••••••',
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'sslMode',
+        label: 'Modo SSL (sslmode)',
+        inputType: 'select',
+        required: false,
+        isSecret: false,
+        defaultValue: 'prefer',
+        colSpan: 1,
+        options: [
+          { value: 'prefer', label: 'Preferir SSL (prefer — padrão)' },
+          { value: 'require', label: 'Exigir SSL (require)' },
+          { value: 'verify-full', label: 'Exigir SSL e validar CA/Host (verify-full)' },
+          { value: 'disable', label: 'Desativado (disable)' },
+        ],
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'defaultSchema',
+        label: 'Schema padrão (search_path)',
+        inputType: 'text',
+        required: false,
+        isSecret: false,
+        defaultValue: 'public',
+        colSpan: 1,
+        placeholder: 'public',
+        visibleWhen: { field: 'connectionMode', equals: 'fields' },
+      },
+      {
+        name: 'connectionString',
+        label: 'String de conexão (Connection URI)',
+        inputType: 'password',
+        required: true,
+        isSecret: true,
+        colSpan: 2,
+        placeholder: 'postgresql://usuario:senha@host:5432/banco?sslmode=require',
+        helpText:
+          'Aceita postgresql:// ou postgres://. A senha permanece criptografada no cofre e apenas host/porta/banco são exibidos no painel.',
+        visibleWhen: { field: 'connectionMode', equals: 'uri' },
+      },
+      {
+        name: 'useSshTunnel',
+        label: 'Conectar via túnel SSH (Bastion / Jump Host)',
+        inputType: 'switch',
+        required: false,
+        isSecret: false,
+        defaultValue: 'false',
+        colSpan: 2,
+        helpText:
+          'Encaminha a conexão ao banco usando uma credencial SSH já cadastrada no Hub (o Host acima será acessado a partir do servidor SSH, ex.: 127.0.0.1 ou IP privado).',
+      },
+      {
+        name: 'sshCredentialId',
+        label: 'Credencial SSH vinculada',
+        inputType: 'credential_select',
+        credentialTypeFilter: CredentialType.SSH,
+        required: true,
+        isSecret: false,
+        colSpan: 2,
+        helpText:
+          'Selecione uma conexão SSH do Hub. Recomendado utilizar uma credencial SSH já testada com status OK.',
+        visibleWhen: { field: 'useSshTunnel', equals: 'true' },
+      },
+      {
+        name: 'readOnly',
+        label: 'Modo somente leitura (Read-Only)',
+        inputType: 'switch',
+        required: false,
+        isSecret: false,
+        defaultValue: 'true',
+        colSpan: 2,
+        helpText:
+          'Ativa default_transaction_read_only=on na sessão do PostgreSQL, impedindo INSERT, UPDATE, DELETE e comandos DDL.',
       },
     ],
   },

@@ -30,7 +30,7 @@ import {
 import { matchesSearchQuery } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
 import { PromptContextPanel } from "@/components/prompt-context-panel";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { toastError, toastSuccess } from "@/components/ui/toast";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -109,6 +109,7 @@ import { cn } from "@/lib/utils";
 
 const CREDENTIAL_CATEGORY_LABELS: Record<CredentialType, string> = {
   SSH: "Servidor SSH",
+  POSTGRESQL: "PostgreSQL",
   AWS_CLI: "AWS CLI",
   SUPABASE_CLI: "Supabase CLI",
   GITHUB_CLI: "GitHub CLI",
@@ -168,7 +169,6 @@ export function AutomationsPage() {
   const [channels, setChannels] = useState<NotificationChannelItem[]>([]);
   const [codeRepos, setCodeRepos] = useState<CodeRepositoryItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [pageError, setPageError] = useState<string | null>(null);
   const {
     search: listSearch,
     setSearch: setListSearch,
@@ -223,10 +223,6 @@ export function AutomationsPage() {
   const [webhookUrlCopied, setWebhookUrlCopied] = useState(false);
   const [webhookSecretCopied, setWebhookSecretCopied] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [modalMsg, setModalMsg] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<RequiredFieldKey, string>>
   >({});
@@ -248,12 +244,10 @@ export function AutomationsPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewText, setPreviewText] = useState("");
   const [previewIsCustom, setPreviewIsCustom] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewCopied, setPreviewCopied] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
-    setPageError(null);
     try {
       const [cardList, providerList, credList, channelList, reposRes] =
         await Promise.all([
@@ -273,7 +267,7 @@ export function AutomationsPage() {
       setCodeRepos(reposRes.items);
       return cardList;
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao carregar automações.",
       );
       return [];
@@ -487,6 +481,7 @@ export function AutomationsPage() {
   const credentialCategoryOptions = useMemo(() => {
     const knownOrder: CredentialType[] = [
       "SSH",
+      "POSTGRESQL",
       "GITHUB_CLI",
       "AWS_CLI",
       "SUPABASE_CLI",
@@ -657,7 +652,6 @@ export function AutomationsPage() {
     setWebhookFilterPath("");
     setWebhookFilterEquals("");
     setFieldErrors({});
-    setModalMsg(null);
     setEditorOpen(true);
   };
 
@@ -669,7 +663,6 @@ export function AutomationsPage() {
     setChannelSearch("");
     setRepoSearch("");
     setFieldErrors({});
-    setModalMsg(null);
     setEditorOpen(true);
   };
 
@@ -731,7 +724,6 @@ export function AutomationsPage() {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    setModalMsg(null);
 
     const trimmedName = name.trim();
     const trimmedSlug = slug.trim().toLowerCase();
@@ -837,17 +829,17 @@ export function AutomationsPage() {
         const updated = await api.updateAutomation(editing.id, payload);
         await loadAll();
         syncFormWithCard(updated);
-        setModalMsg({ type: "ok", text: "Automação atualizada com sucesso." });
+        toastSuccess("Automação atualizada com sucesso.");
       } else {
         await api.createAutomation(payload);
         setEditorOpen(false);
         await loadAll();
+        toastSuccess("Automação criada com sucesso.");
       }
     } catch (err) {
-      setModalMsg({
-        type: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar automação.",
-      });
+      toastError(
+        err instanceof Error ? err.message : "Erro ao salvar automação.",
+      );
     } finally {
       setSaving(false);
     }
@@ -866,7 +858,6 @@ export function AutomationsPage() {
     e.preventDefault();
     if (!playCard) return;
     setRunning(true);
-    setPageError(null);
     try {
       const res = await api.runAutomation(playCard.id, playArgs);
       setPlayCard(null);
@@ -875,7 +866,7 @@ export function AutomationsPage() {
         state: buildDetailNavState("/automations", "Automações"),
       });
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao iniciar execução.",
       );
     } finally {
@@ -892,7 +883,7 @@ export function AutomationsPage() {
         if (refreshed) setEditing(refreshed);
       }
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao alterar status da automação.",
       );
     }
@@ -907,8 +898,9 @@ export function AutomationsPage() {
         setEditing(null);
       }
       await loadAll();
+      toastSuccess("Automação removida com sucesso.");
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao remover automação.",
       );
     }
@@ -939,7 +931,7 @@ export function AutomationsPage() {
   const handleOpenPromptPreview = async () => {
     setPreviewOpen(true);
     setPreviewLoading(true);
-    setPreviewError(null);
+    setPreviewText("");
     setPreviewCopied(false);
     try {
       const res = await api.previewPrompt({
@@ -965,9 +957,10 @@ export function AutomationsPage() {
       setPreviewText(res.finalPrompt);
       setPreviewIsCustom(res.isCustomEnvelope);
     } catch (err) {
-      setPreviewError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao gerar pré-visualização.",
       );
+      setPreviewOpen(false);
     } finally {
       setPreviewLoading(false);
     }
@@ -1002,13 +995,6 @@ export function AutomationsPage() {
           )}
         </div>
       </div>
-
-      {pageError && (
-        <Alert variant="destructive">
-          <AlertTitle>Erro</AlertTitle>
-          <AlertDescription>{pageError}</AlertDescription>
-        </Alert>
-      )}
 
       {loading ? (
         <LoadingState />
@@ -1424,16 +1410,6 @@ export function AutomationsPage() {
               </DialogDescription>
             </DialogHeader>
 
-            {modalMsg && (
-              <Alert
-                role={modalMsg.type === "error" ? "alert" : "status"}
-                variant={modalMsg.type === "error" ? "destructive" : "default"}
-                className="mt-3"
-              >
-                <AlertDescription>{modalMsg.text}</AlertDescription>
-              </Alert>
-            )}
-
             <Tabs
               value={editorTab}
               onValueChange={(v) =>
@@ -1599,7 +1575,7 @@ export function AutomationsPage() {
                 <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
                   <div className="flex items-center gap-2 text-sm font-medium">
                     <FileText className="size-4 text-violet-600 dark:text-violet-400" />
-                    <span>Artefatos de Execução (.md)</span>
+                    <span>Artefatos de Execução</span>
                   </div>
 
                   <div className="divide-y">
@@ -1612,7 +1588,7 @@ export function AutomationsPage() {
                           Habilitar geração de artefatos
                         </Label>
                         <p className="text-xs text-muted-foreground">
-                          Instrui o agente a manter a notificação resumida e salvar a análise detalhada em documentos Markdown.
+                          Permite gerar e disponibilizar arquivos nos formatos habilitados em Configurações (como relatórios Markdown, tabelas CSV e exportações).
                         </p>
                       </div>
                       <Switch
@@ -2597,10 +2573,6 @@ export function AutomationsPage() {
                 <Loader2 className="size-4 animate-spin" />
                 Montando pré-visualização...
               </div>
-            ) : previewError ? (
-              <Alert variant="destructive">
-                <AlertDescription>{previewError}</AlertDescription>
-              </Alert>
             ) : (
               <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
                 {previewText ||

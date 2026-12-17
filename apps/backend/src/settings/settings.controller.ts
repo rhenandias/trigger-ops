@@ -1,7 +1,18 @@
 import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsEnum, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { Public } from '../auth/public.decorator';
 import { Roles } from '../auth/roles.decorator';
 import {
@@ -98,6 +109,48 @@ class PreviewPromptDto {
   artifactsPublicByDefault?: boolean;
 }
 
+class ArtifactExtensionRuleDto {
+  @IsString()
+  ext: string;
+
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  mimeType?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isBinary?: boolean;
+
+  @IsBoolean()
+  enabled: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isDefault?: boolean;
+}
+
+class UpdateArtifactsSettingsDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(200)
+  maxFileSizeMb?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ArtifactExtensionRuleDto)
+  extensions?: ArtifactExtensionRuleDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  resetToDefault?: boolean;
+}
+
 @ApiTags('Settings')
 @ApiBearerAuth()
 @Controller('settings')
@@ -135,5 +188,22 @@ export class SettingsController {
   @ApiOperation({ summary: 'Atualiza as configurações de identidade visual (White Label)' })
   updateBranding(@Body() dto: UpdateBrandingDto) {
     return this.settingsService.updateBrandingConfig(dto);
+  }
+
+  @Get('artifacts')
+  @ApiOperation({
+    summary: 'Retorna as extensões permitidas e limite de tamanho para artefatos de execução',
+  })
+  getArtifactsConfig() {
+    return this.settingsService.getArtifactsConfig();
+  }
+
+  @Put('artifacts')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Atualiza as extensões permitidas e limite de tamanho para artefatos de execução',
+  })
+  updateArtifactsConfig(@Body() dto: UpdateArtifactsSettingsDto) {
+    return this.settingsService.updateArtifactsConfig(dto);
   }
 }

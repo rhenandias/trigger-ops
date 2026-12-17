@@ -1,15 +1,25 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomBytes } from 'crypto';
-import { lstat, readdir, readFile } from 'fs/promises';
+import { randomBytes, randomUUID } from 'crypto';
+import { createReadStream, ReadStream } from 'fs';
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, rm, writeFile } from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
+import { StringDecoder } from 'string_decoder';
 import { Repository } from 'typeorm';
 import { Execution, ExecutionArtifact, TriggerType } from '../database/entities';
+import {
+  ArtifactExtensionRule,
+  DEFAULT_ARTIFACT_EXTENSIONS,
+  DEFAULT_MAX_ARTIFACT_SIZE_MB,
+  normalizeExtension,
+  resolveArtifactExtensionFromFilename,
+} from './artifact-formats.util';
 import { CreateManualArtifactDto } from './dto/artifact.dto';
 
-const MAX_ARTIFACT_FILES = 20;
-const MAX_ARTIFACT_BYTES = 1024 * 1024; // 1 MB por arquivo
+const MAX_ARTIFACT_FILES = 30;
+const MAX_INLINE_PREVIEW_BYTES = 256 * 1024; // 256 KB no payload JSON para preview rápido
 
 function generatePublicToken(): string {
   return randomBytes(24).toString('base64url');
@@ -67,9 +77,107 @@ function parseMarkdownMetadata(raw: string, filename: string): {
   };
 }
 
+function detectCsvDelimiter(headerLine: string): string {
+  let inQuotes = false;
+  let commas = 0;
+  let semicolons = 0;
+  let tabs = 0;
+  for (let i = 0; i < headerLine.length; i++) {
+    const ch = headerLine[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (!inQuotes) {
+      if (ch === ',') commas += 1;
+      else if (ch === ';') semicolons += 1;
+      else if (ch === '\t') tabs += 1;
+    }
+  }
+  if (tabs > commas && tabs >= semicolons) return '\t';
+  if (semicolons > commas) return ';';
+  return ',';
+}
+
+function splitCsvRowSimple(line: string, delimiter: string): string[] {
+  const cols: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cols.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cols.push(current.trim());
+  return cols;
+}
+
+function summarizeTabularContent(content: string, forcedDelimiter?: string): string {
+  const nonEmptyLines = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (nonEmptyLines.length === 0) return 'Tabela vazia';
+
+  const headerLine = nonEmptyLines[0];
+  const delimiter = forcedDelimiter || detectCsvDelimiter(headerLine);
+  const headers = splitCsvRowSimple(headerLine, delimiter).filter(Boolean);
+  const dataRowCount = Math.max(0, nonEmptyLines.length - 1);
+  const previewCols = headers.slice(0, 6).join(', ');
+  const moreCols = headers.length > 6 ? ` (+${headers.length - 6})` : '';
+
+  if (headers.length > 0) {
+    return `${dataRowCount} registro(s) · Colunas: ${previewCols}${moreCols}`.slice(0, 500);
+  }
+  return `${nonEmptyLines.length} linha(s)`.slice(0, 500);
+}
+
+function summarizeJsonContent(content: string, ext: string): string {
+  if (ext === '.jsonl') {
+    const count = content
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean).length;
+    return `${count} registro(s) JSON Lines`;
+  }
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    if (Array.isArray(parsed)) {
+      return `Array JSON com ${parsed.length} item(ns)`;
+    }
+    if (parsed && typeof parsed === 'object') {
+      const keys = Object.keys(parsed as Record<string, unknown>);
+      const sample = keys.slice(0, 5).join(', ');
+      return `Objeto JSON (${keys.length} chave(s)${sample ? `: ${sample}` : ''})`.slice(0, 500);
+    }
+  } catch {
+    // mantém resumo genérico se JSON for parcial ou muito grande
+  }
+  const lines = content.split(/\r?\n/).length;
+  return `Documento JSON (${lines} linha(s))`;
+}
+
+export interface ArtifactDownloadSource {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  stream?: ReadStream;
+  buffer?: Buffer;
+}
+
 @Injectable()
 export class ArtifactsService {
   private readonly logger = new Logger(ArtifactsService.name);
+  private resolvedBaseDir: string | null = null;
 
   constructor(
     @InjectRepository(ExecutionArtifact)
@@ -83,8 +191,31 @@ export class ArtifactsService {
     return this.configService.get<string>('APP_URL', 'http://localhost:8080').replace(/\/$/, '');
   }
 
+  private async ensureExecutionStorageDir(executionId: string): Promise<string> {
+    if (!this.resolvedBaseDir) {
+      const configured = this.configService
+        .get<string>('ARTIFACTS_BASE_DIR', '/data/artifacts')
+        .trim();
+      try {
+        await mkdir(configured, { recursive: true, mode: 0o700 });
+        this.resolvedBaseDir = configured;
+      } catch {
+        const fallback = path.join(os.tmpdir(), 'trigger-ops-artifacts');
+        await mkdir(fallback, { recursive: true, mode: 0o700 });
+        this.resolvedBaseDir = fallback;
+      }
+    }
+    const execDir = path.join(this.resolvedBaseDir, executionId);
+    await mkdir(execDir, { recursive: true, mode: 0o700 });
+    return execDir;
+  }
+
   buildPublicArtifactUrl(publicToken: string): string {
     return `${this.getAppUrl()}/p/artifacts/${publicToken}`;
+  }
+
+  buildPublicArtifactDownloadUrl(publicToken: string): string {
+    return `${this.getAppUrl()}/api/public/artifacts/${publicToken}/download`;
   }
 
   buildPublicExecutionArtifactsUrl(publicArtifactsToken: string): string {
@@ -112,6 +243,11 @@ export class ArtifactsService {
     return '';
   }
 
+  private extractExtension(filename: string): string {
+    const ext = path.extname(filename).toLowerCase();
+    return ext || '.md';
+  }
+
   private serializeSummary(artifact: ExecutionArtifact) {
     return {
       id: artifact.id,
@@ -123,22 +259,75 @@ export class ArtifactsService {
       executionStatus: artifact.execution?.status ?? null,
       executionCreatedAt: artifact.execution?.createdAt ?? null,
       filename: artifact.filename,
+      extension: this.extractExtension(artifact.filename),
       title: artifact.title,
       summary: artifact.summary,
       mimeType: artifact.mimeType,
+      isBinary: Boolean(artifact.isBinary),
       sizeBytes: artifact.sizeBytes,
+      storedInContainer: Boolean(artifact.storagePath),
       isPublic: artifact.isPublic,
       publicToken: artifact.publicToken,
       publicUrl: this.buildPublicArtifactUrl(artifact.publicToken),
+      publicDownloadUrl: this.buildPublicArtifactDownloadUrl(artifact.publicToken),
       createdAt: artifact.createdAt,
       updatedAt: artifact.updatedAt,
     };
   }
 
-  private serializeDetail(artifact: ExecutionArtifact) {
+  private async readInlineContent(
+    artifact: ExecutionArtifact,
+  ): Promise<{ content: string; contentTruncated: boolean }> {
+    if (artifact.isBinary) {
+      return { content: '', contentTruncated: false };
+    }
+
+    if (artifact.storagePath) {
+      try {
+        const fh = await open(artifact.storagePath, 'r');
+        try {
+          const st = await fh.stat();
+          const toRead = Math.min(st.size, MAX_INLINE_PREVIEW_BYTES);
+          const buf = Buffer.alloc(toRead);
+          const { bytesRead } = await fh.read(buf, 0, toRead, 0);
+          const decoder = new StringDecoder('utf8');
+          const content = decoder.write(buf.subarray(0, bytesRead));
+          return {
+            content,
+            contentTruncated: st.size > MAX_INLINE_PREVIEW_BYTES,
+          };
+        } finally {
+          await fh.close();
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Não foi possível ler storagePath "${artifact.storagePath}" do artefato ${artifact.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    // Retrocompatibilidade: artefatos legados armazenados na coluna content do PostgreSQL
+    const legacy = artifact.content ?? '';
+    const byteLen = Buffer.byteLength(legacy, 'utf8');
+    if (byteLen <= MAX_INLINE_PREVIEW_BYTES) {
+      return { content: legacy, contentTruncated: false };
+    }
+    const buf = Buffer.from(legacy, 'utf8').subarray(0, MAX_INLINE_PREVIEW_BYTES);
+    const decoder = new StringDecoder('utf8');
+    return {
+      content: decoder.write(buf),
+      contentTruncated: true,
+    };
+  }
+
+  private async serializeDetail(artifact: ExecutionArtifact) {
+    const { content, contentTruncated } = await this.readInlineContent(artifact);
     return {
       ...this.serializeSummary(artifact),
-      content: artifact.content,
+      content,
+      contentTruncated,
     };
   }
 
@@ -146,6 +335,7 @@ export class ArtifactsService {
     automationId?: string;
     executionId?: string;
     isPublic?: boolean;
+    extension?: string;
     search?: string;
     limit?: number;
   }) {
@@ -172,6 +362,14 @@ export class ArtifactsService {
     }
     if (filters?.isPublic !== undefined) {
       qb.andWhere('artifact.isPublic = :isPublic', { isPublic: filters.isPublic });
+    }
+    if (filters?.extension?.trim()) {
+      const ext = normalizeExtension(filters.extension);
+      if (ext) {
+        qb.andWhere('LOWER(artifact.filename) LIKE :extPattern', {
+          extPattern: `%${ext}`,
+        });
+      }
     }
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim().toLowerCase()}%`;
@@ -202,7 +400,57 @@ export class ArtifactsService {
       relations: ['automation', 'execution'],
       order: { createdAt: 'ASC', filename: 'ASC' },
     });
-    return items.map((item) => this.serializeDetail(item));
+    return Promise.all(items.map((item) => this.serializeDetail(item)));
+  }
+
+  async resolveDownloadById(id: string): Promise<ArtifactDownloadSource> {
+    const artifact = await this.artifactsRepo.findOne({ where: { id } });
+    if (!artifact) {
+      throw new NotFoundException('Artefato não encontrado.');
+    }
+    return this.buildDownloadSource(artifact);
+  }
+
+  async resolvePublicDownloadByToken(token: string): Promise<ArtifactDownloadSource> {
+    const artifact = await this.artifactsRepo.findOne({
+      where: { publicToken: token, isPublic: true },
+    });
+    if (!artifact) {
+      throw new NotFoundException('Artefato não encontrado ou não disponível publicamente.');
+    }
+    return this.buildDownloadSource(artifact);
+  }
+
+  private async buildDownloadSource(artifact: ExecutionArtifact): Promise<ArtifactDownloadSource> {
+    const safeDownloadName = path.basename(artifact.filename) || 'artefato';
+
+    if (artifact.storagePath) {
+      try {
+        const st = await lstat(artifact.storagePath);
+        if (st.isFile()) {
+          return {
+            filename: safeDownloadName,
+            mimeType: artifact.mimeType || 'application/octet-stream',
+            sizeBytes: st.size,
+            stream: createReadStream(artifact.storagePath),
+          };
+        }
+      } catch {
+        // Fallback para coluna content caso o arquivo em disco não exista
+      }
+    }
+
+    if (artifact.content !== null && artifact.content !== undefined) {
+      const buf = Buffer.from(artifact.content, 'utf8');
+      return {
+        filename: safeDownloadName,
+        mimeType: artifact.mimeType || 'text/markdown',
+        sizeBytes: buf.byteLength,
+        buffer: buf,
+      };
+    }
+
+    throw new NotFoundException('O arquivo físico deste artefato não está mais disponível.');
   }
 
   async createManual(dto: CreateManualArtifactDto) {
@@ -224,9 +472,12 @@ export class ArtifactsService {
       );
     }
 
+    const maxBytes = DEFAULT_MAX_ARTIFACT_SIZE_MB * 1024 * 1024;
     const byteLength = Buffer.byteLength(rawContent, 'utf8');
-    if (byteLength > MAX_ARTIFACT_BYTES) {
-      throw new BadRequestException('O conteúdo do artefato excede o limite máximo de 1 MB.');
+    if (byteLength > maxBytes) {
+      throw new BadRequestException(
+        `O conteúdo do artefato excede o limite máximo de ${DEFAULT_MAX_ARTIFACT_SIZE_MB} MB.`,
+      );
     }
 
     const fallbackTitle = `Relatório — ${execution.automation?.name || 'Execução'}`;
@@ -273,15 +524,25 @@ export class ArtifactsService {
       ? dto.summary.trim().slice(0, 500)
       : parsed.summary;
 
+    const execStorageDir = await this.ensureExecutionStorageDir(execution.id);
+    const fileId = randomUUID();
+    const safeDiskName = `${fileId}-${candidateName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const targetStoragePath = path.join(execStorageDir, safeDiskName);
+    const contentBuffer = Buffer.from(finalContent, 'utf8');
+    await writeFile(targetStoragePath, contentBuffer, { mode: 0o600 });
+    await chmod(targetStoragePath, 0o600);
+
     const entity = this.artifactsRepo.create({
       executionId: execution.id,
       automationId: execution.automationId,
       filename: candidateName.slice(0, 180),
       title: finalTitle,
       summary: finalSummary,
-      content: finalContent,
+      content: null,
+      storagePath: targetStoragePath,
+      isBinary: false,
       mimeType: 'text/markdown',
-      sizeBytes: Buffer.byteLength(finalContent, 'utf8'),
+      sizeBytes: contentBuffer.byteLength,
       isPublic: Boolean(dto.isPublic),
       publicToken: generatePublicToken(),
     });
@@ -327,6 +588,9 @@ export class ArtifactsService {
     if (!artifact) {
       throw new NotFoundException('Artefato não encontrado.');
     }
+    if (artifact.storagePath) {
+      await rm(artifact.storagePath, { force: true }).catch(() => undefined);
+    }
     await this.artifactsRepo.softDelete(artifact.id);
     return { deleted: true, id: artifact.id };
   }
@@ -340,17 +604,25 @@ export class ArtifactsService {
       throw new NotFoundException('Artefato não encontrado ou não disponível publicamente.');
     }
 
+    const { content, contentTruncated } = await this.readInlineContent(artifact);
+
     return {
+      publicToken: artifact.publicToken,
       title: artifact.title,
       filename: artifact.filename,
+      extension: this.extractExtension(artifact.filename),
       summary: artifact.summary,
-      content: artifact.content,
+      content,
+      contentTruncated,
+      isBinary: Boolean(artifact.isBinary),
       mimeType: artifact.mimeType,
       sizeBytes: artifact.sizeBytes,
+      downloadUrl: this.buildPublicArtifactDownloadUrl(artifact.publicToken),
       createdAt: artifact.createdAt,
       automationName: this.resolveOriginName(artifact.automation, artifact.execution, 'Trigger Ops'),
       executionStatus: artifact.execution?.status ?? null,
-      executionDate: artifact.execution?.finishedAt ?? artifact.execution?.createdAt ?? artifact.createdAt,
+      executionDate:
+        artifact.execution?.finishedAt ?? artifact.execution?.createdAt ?? artifact.createdAt,
     };
   }
 
@@ -372,24 +644,35 @@ export class ArtifactsService {
       throw new NotFoundException('Nenhum artefato público disponível para esta execução.');
     }
 
+    const serializedArtifacts = await Promise.all(
+      artifacts.map(async (a) => {
+        const { content, contentTruncated } = await this.readInlineContent(a);
+        return {
+          publicToken: a.publicToken,
+          title: a.title,
+          filename: a.filename,
+          extension: this.extractExtension(a.filename),
+          summary: a.summary,
+          content,
+          contentTruncated,
+          isBinary: Boolean(a.isBinary),
+          mimeType: a.mimeType,
+          sizeBytes: a.sizeBytes,
+          downloadUrl: this.buildPublicArtifactDownloadUrl(a.publicToken),
+          createdAt: a.createdAt,
+        };
+      }),
+    );
+
     return {
       automationName: this.resolveOriginName(execution.automation, execution, 'Trigger Ops'),
       executionStatus: execution.status,
       executionDate: execution.finishedAt ?? execution.createdAt,
-      artifacts: artifacts.map((a) => ({
-        publicToken: a.publicToken,
-        title: a.title,
-        filename: a.filename,
-        summary: a.summary,
-        content: a.content,
-        mimeType: a.mimeType,
-        sizeBytes: a.sizeBytes,
-        createdAt: a.createdAt,
-      })),
+      artifacts: serializedArtifacts,
     };
   }
 
-  private async walkMarkdownFiles(baseDir: string, currentDir: string, depth = 0): Promise<string[]> {
+  private async walkCandidateFiles(currentDir: string, depth = 0): Promise<string[]> {
     if (depth > 2) return [];
     let entries;
     try {
@@ -401,8 +684,10 @@ export class ArtifactsService {
     const files: string[] = [];
     for (const entry of entries) {
       if (files.length >= MAX_ARTIFACT_FILES) break;
+      // Ignora arquivos e diretórios ocultos (ex.: .DS_Store, .gitkeep, .tmp)
+      if (entry.name.startsWith('.')) continue;
+
       const fullPath = path.join(currentDir, entry.name);
-      // Ignora symlinks por segurança
       let st;
       try {
         st = await lstat(fullPath);
@@ -412,9 +697,9 @@ export class ArtifactsService {
       if (st.isSymbolicLink()) continue;
 
       if (st.isDirectory()) {
-        const nested = await this.walkMarkdownFiles(baseDir, fullPath, depth + 1);
+        const nested = await this.walkCandidateFiles(fullPath, depth + 1);
         files.push(...nested);
-      } else if (st.isFile() && /\.md$/i.test(entry.name)) {
+      } else if (st.isFile()) {
         files.push(fullPath);
       }
     }
@@ -426,50 +711,121 @@ export class ArtifactsService {
     execution: Execution;
     automation: { id: string | null; artifactsPublicByDefault?: boolean };
     sanitize: (raw: string) => string;
+    allowedExtensions?: ArtifactExtensionRule[];
+    maxFileSizeMb?: number;
     onLogLine?: (line: string) => void;
   }): Promise<ExecutionArtifact[]> {
-    const { dir, execution, automation, sanitize, onLogLine } = params;
+    const {
+      dir,
+      execution,
+      automation,
+      sanitize,
+      allowedExtensions,
+      maxFileSizeMb,
+      onLogLine,
+    } = params;
 
-    const filePaths = await this.walkMarkdownFiles(dir, dir);
+    const filePaths = await this.walkCandidateFiles(dir);
     if (filePaths.length === 0) {
       return [];
     }
 
     filePaths.sort((a, b) => a.localeCompare(b));
 
+    const rules = allowedExtensions ?? DEFAULT_ARTIFACT_EXTENSIONS;
+    const enabledRules = rules.filter((r) => r.enabled);
+    const maxMb = maxFileSizeMb ?? DEFAULT_MAX_ARTIFACT_SIZE_MB;
+    const maxBytes = maxMb * 1024 * 1024;
+
     const savedArtifacts: ExecutionArtifact[] = [];
     const defaultPublic = Boolean(automation.artifactsPublicByDefault);
+    let execStorageDir: string | null = null;
 
     for (const fullPath of filePaths) {
       try {
         const st = await lstat(fullPath);
         if (!st.isFile() || st.isSymbolicLink()) continue;
         if (st.size === 0) continue;
-        if (st.size > MAX_ARTIFACT_BYTES) {
+
+        const relativeName = path.relative(dir, fullPath).replace(/\\/g, '/').slice(0, 180);
+        const matchedRule = resolveArtifactExtensionFromFilename(relativeName, enabledRules);
+
+        if (!matchedRule) {
+          const detectedExt = path.extname(relativeName).toLowerCase() || '(sem extensão)';
           onLogLine?.(
-            `[trigger-ops] Artefato "${path.basename(fullPath)}" ignorado por exceder o limite de 1 MB.`,
+            `[trigger-ops] Artefato "${relativeName}" ignorado: a extensão "${detectedExt}" não está habilitada nas Configurações de Artefatos.`,
           );
           continue;
         }
 
-        const rawContent = await readFile(fullPath, 'utf8');
-        if (!rawContent.trim()) continue;
+        if (st.size > maxBytes) {
+          onLogLine?.(
+            `[trigger-ops] Artefato "${relativeName}" ignorado por exceder o limite configurado de ${maxMb} MB.`,
+          );
+          continue;
+        }
 
-        const relativeName = path.relative(dir, fullPath).replace(/\\/g, '/').slice(0, 180);
-        const sanitizedRaw = sanitize(rawContent);
-        const parsed = parseMarkdownMetadata(sanitizedRaw, relativeName);
-        const finalContent = parsed.body.trim();
-        if (!finalContent) continue;
+        if (!execStorageDir) {
+          execStorageDir = await this.ensureExecutionStorageDir(execution.id);
+        }
+
+        const fileUuid = randomUUID();
+        const safeBaseName = path
+          .basename(relativeName)
+          .replace(/[^a-zA-Z0-9._-]/g, '_')
+          .slice(0, 140);
+        const targetStoragePath = path.join(execStorageDir, `${fileUuid}-${safeBaseName}`);
+
+        let finalTitle = titleFromFilename(relativeName);
+        let finalSummary: string | null = null;
+        let finalSizeBytes = st.size;
+
+        if (matchedRule.isBinary) {
+          await copyFile(fullPath, targetStoragePath);
+          await chmod(targetStoragePath, 0o600);
+          finalSummary = matchedRule.label;
+        } else {
+          const rawContent = await readFile(fullPath, 'utf8');
+          if (!rawContent.trim()) continue;
+
+          const sanitizedRaw = sanitize(rawContent);
+          let finalBody = sanitizedRaw;
+
+          if (matchedRule.ext === '.md') {
+            const parsed = parseMarkdownMetadata(sanitizedRaw, relativeName);
+            finalBody = parsed.body.trim();
+            if (!finalBody) continue;
+            finalTitle = sanitize(parsed.title);
+            finalSummary = parsed.summary ? sanitize(parsed.summary) : null;
+          } else if (matchedRule.ext === '.csv' || matchedRule.ext === '.tsv') {
+            finalSummary = summarizeTabularContent(
+              sanitizedRaw,
+              matchedRule.ext === '.tsv' ? '\t' : undefined,
+            );
+          } else if (matchedRule.ext === '.json' || matchedRule.ext === '.jsonl') {
+            finalSummary = summarizeJsonContent(sanitizedRaw, matchedRule.ext);
+          } else {
+            const lineCount = sanitizedRaw.split(/\r?\n/).length;
+            finalSummary = `${matchedRule.label} · ${lineCount} linha(s)`;
+          }
+
+          const outBuf = Buffer.from(finalBody, 'utf8');
+          finalSizeBytes = outBuf.byteLength;
+          await writeFile(targetStoragePath, outBuf, { mode: 0o600 });
+          await chmod(targetStoragePath, 0o600);
+        }
 
         const entity = this.artifactsRepo.create({
           executionId: execution.id,
           automationId: automation.id ?? null,
           filename: relativeName,
-          title: sanitize(parsed.title),
-          summary: parsed.summary ? sanitize(parsed.summary) : null,
-          content: finalContent,
-          mimeType: 'text/markdown',
-          sizeBytes: Buffer.byteLength(finalContent, 'utf8'),
+          title: finalTitle.slice(0, 240),
+          summary: finalSummary ? finalSummary.slice(0, 500) : null,
+          content: null,
+          storagePath: targetStoragePath,
+          isBinary: matchedRule.isBinary,
+          mimeType: matchedRule.mimeType,
+          sizeBytes: finalSizeBytes,
           isPublic: defaultPublic,
           publicToken: generatePublicToken(),
         });
@@ -492,9 +848,10 @@ export class ArtifactsService {
           publicArtifactsToken: execution.publicArtifactsToken,
         });
       }
+      const namesList = savedArtifacts.map((a) => a.filename).join(', ');
       onLogLine?.(
-        `[trigger-ops] ${savedArtifacts.length} artefato(s) coletado(s) e salvo(s)${
-          defaultPublic ? ' (público)' : ' (privado)'
+        `[trigger-ops] ${savedArtifacts.length} artefato(s) coletado(s) e armazenado(s) no container (${namesList})${
+          defaultPublic ? ' [público]' : ' [privado]'
         }.`,
       );
     }

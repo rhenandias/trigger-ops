@@ -42,8 +42,14 @@ export class ExecutionArtifact {
   @Column({ type: 'text', nullable: true })
   summary: string | null;
 
-  @Column({ type: 'text' })
-  content: string;
+  @Column({ type: 'text', nullable: true })
+  content: string | null;
+
+  @Column({ name: 'storage_path', type: 'varchar', length: 512, nullable: true })
+  storagePath: string | null;
+
+  @Column({ name: 'is_binary', type: 'boolean', default: false })
+  isBinary: boolean;
 
   @Column({ name: 'mime_type', length: 80, default: 'text/markdown' })
   mimeType: string;

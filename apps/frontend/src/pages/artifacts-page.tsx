@@ -13,12 +13,18 @@ import {
   Trash2,
 } from 'lucide-react'
 import {
+  ArtifactContentViewer,
+  ArtifactFormatIcon,
+  formatArtifactBytes,
+  getArtifactExtension,
+  triggerArtifactDownload,
+} from '@/components/artifact-content-viewer'
+import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
 import { hasActiveFilters } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
-import { MarkdownViewer } from '@/components/markdown-viewer'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import {
   AlertDialog,
@@ -68,22 +74,6 @@ import {
   type AutomationItem,
 } from '@/lib/api'
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function downloadMarkdown(filename: string, content: string) {
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename.endsWith('.md') ? filename : `${filename}.md`
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
 export function ArtifactsPage() {
   const { user } = useAuth()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
@@ -122,6 +112,23 @@ export function ArtifactsPage() {
   const filterDefinitions = useMemo<FilterFieldDefinition[]>(
     () => [
       {
+        key: 'extension',
+        label: 'Formato',
+        allLabel: 'Todos os formatos',
+        options: [
+          { value: '.md', label: 'Markdown (.md)' },
+          { value: '.csv', label: 'Tabela CSV (.csv)' },
+          { value: '.tsv', label: 'Tabela TSV (.tsv)' },
+          { value: '.json', label: 'JSON (.json)' },
+          { value: '.jsonl', label: 'JSON Lines (.jsonl)' },
+          { value: '.sql', label: 'SQL (.sql)' },
+          { value: '.txt', label: 'Texto (.txt)' },
+          { value: '.xlsx', label: 'Excel (.xlsx)' },
+          { value: '.pdf', label: 'PDF (.pdf)' },
+          { value: '.zip', label: 'ZIP (.zip)' },
+        ],
+      },
+      {
         key: 'visibility',
         label: 'Visibilidade',
         allLabel: 'Qualquer visibilidade',
@@ -151,9 +158,11 @@ export function ArtifactsPage() {
     try {
       const visibilityFilter = filterValues.visibility
       const automationFilter = filterValues.automationId
+      const extensionFilter = filterValues.extension
       const [artList, autoList] = await Promise.all([
         api.listArtifacts({
           automationId: automationFilter || undefined,
+          extension: extensionFilter || undefined,
           isPublic:
             visibilityFilter === 'PUBLIC'
               ? 'true'
@@ -237,7 +246,7 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Artefatos</h1>
           <p className="text-sm text-muted-foreground">
-            Documentos Markdown gerados pelas execuções dos agentes. Controle individualmente quais ficam disponíveis publicamente.
+            Relatórios, tabelas CSV, JSON e arquivos gerados pelas execuções dos agentes. Controle individualmente quais ficam disponíveis publicamente.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -265,7 +274,7 @@ export function ArtifactsPage() {
           <CardHeader>
             <CardTitle className="text-base">Artefatos gerados</CardTitle>
             <CardDescription>
-              Clique em um artefato para visualizar o documento completo em Markdown.
+              Clique em um artefato para pré-visualizar o conteúdo ou faça o download direto do arquivo.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -324,8 +333,16 @@ export function ArtifactsPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2 font-medium text-foreground">
-                          <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+                          <ArtifactFormatIcon
+                            filename={item.filename}
+                            extension={item.extension}
+                          />
                           <span className="truncate">{item.title}</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-mono text-[10px]">
+                            {getArtifactExtension(item.filename, item.extension)
+                              .replace(/^\./, '')
+                              .toUpperCase()}
+                          </Badge>
                         </div>
                         <div className="mt-0.5 font-mono text-xs text-muted-foreground">
                           {item.filename}
@@ -344,7 +361,7 @@ export function ArtifactsPage() {
                       </TableCell>
 
                       <TableCell className="text-xs text-muted-foreground">
-                        {formatBytes(item.sizeBytes)}
+                        {formatArtifactBytes(item.sizeBytes)}
                       </TableCell>
 
                       <TableCell className="text-xs text-muted-foreground">
@@ -383,6 +400,20 @@ export function ArtifactsPage() {
                             title="Visualizar artefato"
                           >
                             <Eye className="size-4" />
+                          </Button>
+
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() =>
+                              triggerArtifactDownload(
+                                api.getArtifactDownloadUrl(item.id),
+                                item.filename,
+                              )
+                            }
+                            title={`Baixar ${item.filename}`}
+                          >
+                            <Download className="size-4" />
                           </Button>
 
                           {item.isPublic && (
@@ -491,7 +522,7 @@ export function ArtifactsPage() {
                         aria-label={`Selecionar artefato ${item.title}`}
                       />
                     </div>
-                    <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+                    <ArtifactFormatIcon filename={item.filename} extension={item.extension} />
                     <CardTitle className="truncate text-base">{item.title}</CardTitle>
                   </div>
                   {item.isPublic ? (
@@ -517,11 +548,16 @@ export function ArtifactsPage() {
                   <p className="line-clamp-2 text-foreground/80">{item.summary}</p>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline" className="font-mono text-[10px]">
+                    {getArtifactExtension(item.filename, item.extension)
+                      .replace(/^\./, '')
+                      .toUpperCase()}
+                  </Badge>
                   <Badge variant="outline" className="text-[11px]">
                     {item.automationName}
                   </Badge>
                   <Badge variant="secondary" className="text-[11px]">
-                    {formatBytes(item.sizeBytes)}
+                    {formatArtifactBytes(item.sizeBytes)}
                   </Badge>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -583,12 +619,22 @@ export function ArtifactsPage() {
                     </>
                   )}
                   <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() =>
+                      triggerArtifactDownload(api.getArtifactDownloadUrl(item.id), item.filename)
+                    }
+                    title={`Baixar ${item.filename}`}
+                  >
+                    <Download className="size-4" />
+                  </Button>
+                  <Button
                     variant="outline"
                     size="sm"
                     onClick={() => handleOpenViewer(item.id)}
                   >
                     <Eye className="mr-1.5 size-3.5" />
-                    Ler
+                    Ver
                   </Button>
                   {canEdit && (
                     <AlertDialog>
@@ -632,7 +678,14 @@ export function ArtifactsPage() {
         <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
           <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
             <DialogTitle className="flex items-center gap-2 text-lg leading-snug">
-              <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+              {selectedArtifact ? (
+                <ArtifactFormatIcon
+                  filename={selectedArtifact.filename}
+                  extension={selectedArtifact.extension}
+                />
+              ) : (
+                <FileText className="size-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
+              )}
               <span className="truncate">{selectedArtifact?.title || 'Artefato'}</span>
             </DialogTitle>
             {selectedArtifact && (
@@ -641,7 +694,7 @@ export function ArtifactsPage() {
                 <span>•</span>
                 <span>{selectedArtifact.automationName}</span>
                 <span>•</span>
-                <span>{formatBytes(selectedArtifact.sizeBytes)}</span>
+                <span>{formatArtifactBytes(selectedArtifact.sizeBytes)}</span>
                 <span>•</span>
                 <span>{new Date(selectedArtifact.createdAt).toLocaleString('pt-BR')}</span>
                 <span>•</span>
@@ -723,34 +776,48 @@ export function ArtifactsPage() {
                       </Button>
                     </>
                   )}
-                  <Button variant="outline" size="sm" onClick={handleCopyMarkdown}>
-                    {copiedContent ? (
-                      <>
-                        <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
-                        Copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="mr-1.5 size-3.5" />
-                        Copiar .md
-                      </>
-                    )}
-                  </Button>
+                  {!selectedArtifact.isBinary && (
+                    <Button variant="outline" size="sm" onClick={handleCopyMarkdown}>
+                      {copiedContent ? (
+                        <>
+                          <Check className="mr-1.5 size-3.5 text-emerald-600 dark:text-emerald-400" />
+                          Copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="mr-1.5 size-3.5" />
+                          Copiar
+                        </>
+                      )}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      downloadMarkdown(selectedArtifact.filename, selectedArtifact.content)
+                      triggerArtifactDownload(
+                        api.getArtifactDownloadUrl(selectedArtifact.id),
+                        selectedArtifact.filename,
+                      )
                     }
                   >
                     <Download className="mr-1.5 size-3.5" />
-                    Baixar .md
+                    Baixar {getArtifactExtension(selectedArtifact.filename, selectedArtifact.extension)}
                   </Button>
                 </div>
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-                <MarkdownViewer content={selectedArtifact.content} />
+                <ArtifactContentViewer
+                  filename={selectedArtifact.filename}
+                  extension={selectedArtifact.extension}
+                  mimeType={selectedArtifact.mimeType}
+                  content={selectedArtifact.content}
+                  contentTruncated={selectedArtifact.contentTruncated}
+                  isBinary={selectedArtifact.isBinary}
+                  sizeBytes={selectedArtifact.sizeBytes}
+                  downloadUrl={api.getArtifactDownloadUrl(selectedArtifact.id)}
+                />
               </div>
             </>
           )}

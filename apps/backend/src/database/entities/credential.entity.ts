@@ -9,6 +9,7 @@ import {
 
 export enum CredentialType {
   SSH = 'SSH',
+  POSTGRESQL = 'POSTGRESQL',
   AWS_CLI = 'AWS_CLI',
   SUPABASE_CLI = 'SUPABASE_CLI',
   GITHUB_CLI = 'GITHUB_CLI',

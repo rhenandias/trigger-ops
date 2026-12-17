@@ -16,8 +16,8 @@ import {
   Settings,
   Sun,
 } from 'lucide-react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -115,26 +115,18 @@ export function AppLayout() {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [pwdSaving, setPwdSaving] = useState(false)
-  const [pwdMessage, setPwdMessage] = useState<{ type: 'error' | 'ok'; text: string } | null>(null)
 
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault()
-    setPwdMessage(null)
     setPwdSaving(true)
     try {
       await api.changePassword(currentPassword, newPassword)
-      setPwdMessage({ type: 'ok', text: 'Senha atualizada com sucesso.' })
+      toastSuccess('Senha atualizada com sucesso.')
       setCurrentPassword('')
       setNewPassword('')
-      setTimeout(() => {
-        setPwdDialogOpen(false)
-        setPwdMessage(null)
-      }, 1200)
+      setPwdDialogOpen(false)
     } catch (err) {
-      setPwdMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao alterar senha.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao alterar senha.')
     } finally {
       setPwdSaving(false)
     }
@@ -240,7 +232,6 @@ export function AppLayout() {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
-                      setPwdMessage(null)
                       setPwdDialogOpen(true)
                     }}
                   >
@@ -325,11 +316,6 @@ export function AppLayout() {
               </DialogDescription>
             </DialogHeader>
             <div className="my-4 space-y-3">
-              {pwdMessage && (
-                <Alert variant={pwdMessage.type === 'error' ? 'destructive' : 'default'}>
-                  <AlertDescription>{pwdMessage.text}</AlertDescription>
-                </Alert>
-              )}
               <div className="space-y-1.5">
                 <Label htmlFor="cur-pwd">Senha atual</Label>
                 <Input

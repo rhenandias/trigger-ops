@@ -1,14 +1,17 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { execFile } from 'child_process';
-import { chmod, mkdir, rm, writeFile } from 'fs/promises';
+import { ChildProcess, execFile, spawn } from 'child_process';
+import { chmod, mkdir, rm, stat, writeFile } from 'fs/promises';
 import * as http from 'http';
 import * as https from 'https';
+import * as net from 'net';
 import * as path from 'path';
+import { Client as PgClient } from 'pg';
 import { Repository } from 'typeorm';
 import { promisify } from 'util';
 import { CryptoService } from '../crypto/crypto.service';
@@ -22,10 +25,145 @@ import {
   normalizeDatadogSite,
   normalizeGrafanaBaseUrl,
   normalizeN8nBaseUrl,
+  parsePostgresConnectionUri,
 } from './credential-schemas';
 import { CreateCredentialDto, UpdateCredentialDto } from './dto/credential.dto';
 
 const execFileAsync = promisify(execFile);
+
+function escapePgPassField(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/:/g, '\\:');
+}
+
+function sanitizeEnvIdentifier(slug: string): string {
+  return slug.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+}
+
+function allocateEphemeralPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') {
+        srv.close(() => reject(new Error('Falha ao alocar porta local para o túnel SSH.')));
+        return;
+      }
+      const { port } = addr;
+      srv.close((err) => {
+        if (err) reject(err);
+        else resolve(port);
+      });
+    });
+  });
+}
+
+async function terminateChildProcess(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.killed) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    child.once('exit', done);
+    child.once('error', done);
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      done();
+      return;
+    }
+    setTimeout(() => {
+      if (!settled && child.exitCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // processo já encerrado
+        }
+      }
+      done();
+    }, 900);
+  });
+}
+
+export interface ResolvedPostgresConnection {
+  connectionMode: 'fields' | 'uri';
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  sslMode: string;
+  defaultSchema: string;
+  readOnly: boolean;
+  useSshTunnel: boolean;
+  sshCredentialId: string | null;
+  extraParams: Record<string, string>;
+}
+
+export function resolvePostgresConnectionConfig(
+  metadata: Record<string, unknown> | undefined,
+  secrets: Record<string, unknown> | undefined,
+): ResolvedPostgresConnection {
+  const meta = metadata ?? {};
+  const sec = secrets ?? {};
+  const connectionMode = String(meta.connectionMode || 'fields') === 'uri' ? 'uri' : 'fields';
+  const readOnly = String(meta.readOnly ?? 'true') !== 'false';
+  const useSshTunnel = String(meta.useSshTunnel || 'false') === 'true';
+  const sshCredentialId = useSshTunnel
+    ? String(meta.sshCredentialId || '').trim() || null
+    : null;
+
+  if (connectionMode === 'uri') {
+    const rawUri = String(sec.connectionString || '').trim();
+    if (!rawUri) {
+      throw new Error(
+        'String de conexão PostgreSQL ausente no cofre desta credencial.',
+      );
+    }
+    const parsed = parsePostgresConnectionUri(rawUri);
+    return {
+      connectionMode: 'uri',
+      host: parsed.host,
+      port: parsed.port,
+      database: parsed.database,
+      username: parsed.username,
+      password: parsed.password,
+      sslMode: parsed.sslMode || 'prefer',
+      defaultSchema: String(meta.defaultSchema || 'public').trim() || 'public',
+      readOnly,
+      useSshTunnel,
+      sshCredentialId,
+      extraParams: parsed.extraParams,
+    };
+  }
+
+  const host = String(meta.host || '').trim();
+  const port = parseInt(String(meta.port || '5432'), 10) || 5432;
+  const database = String(meta.database || 'postgres').trim() || 'postgres';
+  const username = String(meta.username || '').trim();
+  const password = String(sec.password ?? '');
+  const sslMode = String(meta.sslMode || 'prefer').trim() || 'prefer';
+  const defaultSchema = String(meta.defaultSchema || 'public').trim() || 'public';
+
+  return {
+    connectionMode: 'fields',
+    host,
+    port,
+    database,
+    username,
+    password,
+    sslMode,
+    defaultSchema,
+    readOnly,
+    useSshTunnel,
+    sshCredentialId,
+    extraParams: {},
+  };
+}
 
 function httpGetWithTlsOption(
   rawUrl: string,
@@ -101,6 +239,7 @@ function httpGetWithTlsOption(
 export interface PreparedRuntimeCredentials {
   env: Record<string, string>;
   secretsToRedact: string[];
+  cleanup: () => Promise<void>;
 }
 
 @Injectable()
@@ -147,6 +286,106 @@ export class CredentialsService {
     return this.sanitize(cred);
   }
 
+  private async validateAndNormalizeMetadata(
+    type: CredentialType,
+    rawMetadata: Record<string, unknown>,
+    secrets: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    if (type !== CredentialType.POSTGRESQL) {
+      return rawMetadata;
+    }
+
+    const meta: Record<string, unknown> = { ...rawMetadata };
+    const connectionMode = String(meta.connectionMode || 'fields') === 'uri' ? 'uri' : 'fields';
+    const readOnly = String(meta.readOnly ?? 'true') !== 'false' ? 'true' : 'false';
+    const useSshTunnel = String(meta.useSshTunnel || 'false') === 'true' ? 'true' : 'false';
+
+    meta.connectionMode = connectionMode;
+    meta.readOnly = readOnly;
+    meta.useSshTunnel = useSshTunnel;
+
+    if (useSshTunnel === 'true') {
+      const sshId = String(meta.sshCredentialId || '').trim();
+      if (!sshId) {
+        throw new BadRequestException(
+          'Selecione uma credencial SSH para habilitar o túnel SSH.',
+        );
+      }
+      const sshCred = await this.credentialsRepo.findOne({ where: { id: sshId } });
+      if (!sshCred || sshCred.type !== CredentialType.SSH) {
+        throw new BadRequestException(
+          'A credencial SSH selecionada não foi encontrada ou não é do tipo SSH.',
+        );
+      }
+      meta.sshCredentialId = sshCred.id;
+      meta.sshCredentialSlug = sshCred.slug;
+      meta.sshCredentialName = sshCred.name;
+    } else {
+      delete meta.sshCredentialId;
+      delete meta.sshCredentialSlug;
+      delete meta.sshCredentialName;
+    }
+
+    if (connectionMode === 'uri') {
+      const rawUri = String(secrets.connectionString || '').trim();
+      if (!rawUri) {
+        throw new BadRequestException(
+          'Informe a string de conexão PostgreSQL (ex.: postgresql://usuario:senha@host:5432/banco).',
+        );
+      }
+      let parsed;
+      try {
+        parsed = parsePostgresConnectionUri(rawUri);
+      } catch (err) {
+        throw new BadRequestException(
+          err instanceof Error ? err.message : 'String de conexão PostgreSQL inválida.',
+        );
+      }
+      meta.host = parsed.host;
+      meta.port = String(parsed.port);
+      meta.database = parsed.database;
+      meta.username = parsed.username;
+      meta.sslMode = parsed.sslMode;
+      delete meta.connectionString;
+      delete meta.password;
+    } else {
+      const host = String(meta.host || '').trim();
+      const database = String(meta.database || '').trim();
+      const username = String(meta.username || '').trim();
+      const portNum = parseInt(String(meta.port || '5432'), 10);
+      const defaultSchema = String(meta.defaultSchema || 'public').trim() || 'public';
+
+      if (!host) {
+        throw new BadRequestException('Informe o Host do banco PostgreSQL.');
+      }
+      if (!database) {
+        throw new BadRequestException('Informe o nome do banco de dados (Database).');
+      }
+      if (!username) {
+        throw new BadRequestException('Informe o usuário do banco PostgreSQL.');
+      }
+      if (!Number.isFinite(portNum) || portNum < 1 || portNum > 65535) {
+        throw new BadRequestException('Informe uma porta TCP válida (1 a 65535).');
+      }
+      if (!/^[a-zA-Z_][a-zA-Z0-9_$]*$/.test(defaultSchema)) {
+        throw new BadRequestException(
+          `Schema padrão inválido ("${defaultSchema}"). Use um identificador SQL simples (ex.: public).`,
+        );
+      }
+
+      meta.host = host;
+      meta.port = String(portNum);
+      meta.database = database;
+      meta.username = username;
+      meta.sslMode = String(meta.sslMode || 'prefer').trim() || 'prefer';
+      meta.defaultSchema = defaultSchema;
+      delete meta.password;
+      delete meta.connectionString;
+    }
+
+    return meta;
+  }
+
   async create(dto: CreateCredentialDto) {
     const slug = dto.slug.trim().toLowerCase();
     const existing = await this.credentialsRepo.findOne({ where: { slug } });
@@ -154,13 +393,20 @@ export class CredentialsService {
       throw new ConflictException(`Já existe uma credencial com o slug "${slug}".`);
     }
 
-    const secretEncrypted = this.cryptoService.encryptJson(dto.secrets ?? {});
+    const secretsPayload = dto.secrets ?? {};
+    const normalizedMetadata = await this.validateAndNormalizeMetadata(
+      dto.type,
+      dto.metadata ?? {},
+      secretsPayload,
+    );
+
+    const secretEncrypted = this.cryptoService.encryptJson(secretsPayload);
     const entity = this.credentialsRepo.create({
       slug,
       name: dto.name.trim(),
       type: dto.type,
       tags: (dto.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
-      metadata: dto.metadata ?? {},
+      metadata: normalizedMetadata,
       secretEncrypted,
       lastTestStatus: CredentialTestStatus.UNTESTED,
     });
@@ -190,19 +436,31 @@ export class CredentialsService {
     if (dto.tags !== undefined) {
       cred.tags = dto.tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
     }
-    if (dto.metadata !== undefined) {
-      cred.metadata = { ...cred.metadata, ...dto.metadata };
-    }
+
+    const currentSecrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+      cred.secretEncrypted,
+    );
+    const mergedSecrets = { ...currentSecrets };
     if (dto.secrets !== undefined) {
-      const currentSecrets = this.cryptoService.decryptJson<Record<string, unknown>>(
-        cred.secretEncrypted,
-      );
-      const mergedSecrets = { ...currentSecrets };
       for (const [k, v] of Object.entries(dto.secrets)) {
         if (v !== undefined && v !== '') {
           mergedSecrets[k] = v;
         }
       }
+    }
+
+    const candidateMetadata =
+      dto.metadata !== undefined ? { ...cred.metadata, ...dto.metadata } : { ...cred.metadata };
+
+    if (dto.metadata !== undefined || dto.secrets !== undefined) {
+      cred.metadata = await this.validateAndNormalizeMetadata(
+        cred.type,
+        candidateMetadata,
+        mergedSecrets,
+      );
+    }
+
+    if (dto.secrets !== undefined) {
       cred.secretEncrypted = this.cryptoService.encryptJson(mergedSecrets);
     }
 
@@ -233,29 +491,39 @@ export class CredentialsService {
 
     let ok = false;
     let message = '';
+    let prepared: PreparedRuntimeCredentials | null = null;
 
     try {
-      const prepared = await this.prepareRuntime(tmpDir, [cred]);
+      prepared = await this.prepareRuntime(tmpDir, [cred]);
       const env = { ...process.env, ...prepared.env };
 
       if (cred.type === CredentialType.SSH) {
         const sshConfigPath = prepared.env.TRG_SSH_CONFIG;
-        const { stdout } = await execFileAsync(
-          'ssh',
-          [
-            '-F',
-            sshConfigPath,
-            '-o',
-            'BatchMode=yes',
-            '-o',
-            'ConnectTimeout=8',
-            cred.slug,
-            'echo OK && hostname',
-          ],
-          { env, timeout: 12000 },
-        );
+        const usesAskPass = Boolean(prepared.env.SSH_ASKPASS);
+        const sshArgs = [
+          '-F',
+          sshConfigPath,
+          '-o',
+          usesAskPass ? 'BatchMode=no' : 'BatchMode=yes',
+          ...(usesAskPass ? ['-o', 'NumberOfPasswordPrompts=1'] : []),
+          '-o',
+          'ConnectTimeout=8',
+          cred.slug,
+          'echo OK && hostname',
+        ];
+        const stdout = await this.runDetachedCommand('ssh', sshArgs, env, 12000);
         ok = stdout.includes('OK');
         message = `Conectado via SSH (${stdout.trim().replace(/\n/g, ' — ')})`;
+      } else if (cred.type === CredentialType.POSTGRESQL) {
+        const pgResult = await this.testPostgresRuntime(cred, env);
+        ok = true;
+        message = pgResult.message;
+        if (pgResult.detectedVersion) {
+          cred.metadata = {
+            ...cred.metadata,
+            detectedVersion: pgResult.detectedVersion,
+          };
+        }
       } else if (cred.type === CredentialType.AWS_CLI) {
         const { stdout } = await execFileAsync(
           'aws',
@@ -560,6 +828,9 @@ export class CredentialsService {
       ok = false;
       message = err instanceof Error ? err.message : 'Falha ao testar credencial.';
     } finally {
+      if (prepared) {
+        await prepared.cleanup().catch(() => undefined);
+      }
       await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
     }
 
@@ -575,6 +846,335 @@ export class CredentialsService {
     };
   }
 
+  private runDetachedCommand(
+    cmd: string,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    timeoutMs: number,
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(cmd, args, {
+        env,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        terminateChildProcess(child).catch(() => undefined);
+        reject(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s executando ${cmd}.`));
+      }, timeoutMs);
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve(stdout);
+        } else {
+          const detail = (stderr || stdout).trim();
+          reject(new Error(detail || `${cmd} encerrou com código ${code ?? -1}.`));
+        }
+      });
+    });
+  }
+
+  private async testPostgresRuntime(
+    cred: Credential,
+    env: NodeJS.ProcessEnv,
+  ): Promise<{ message: string; detectedVersion: string }> {
+    const sql =
+      "SELECT current_setting('server_version'), current_database(), current_user, COALESCE(current_schema(), 'public'), current_setting('transaction_read_only');";
+
+    let serverVersion = '';
+    let currentDb = '';
+    let currentUser = '';
+    let currentSchema = '';
+    let txReadOnly = '';
+    let clientInfo = '';
+
+    try {
+      const versionOut = await execFileAsync('psql', ['--version'], {
+        env,
+        timeout: 5000,
+      });
+      clientInfo = versionOut.stdout.trim();
+
+      const { stdout } = await execFileAsync(
+        'psql',
+        [
+          `service=${cred.slug}`,
+          '-X',
+          '-A',
+          '-t',
+          '-F',
+          '|',
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-c',
+          sql,
+        ],
+        { env, timeout: 15000 },
+      );
+
+      const firstLine = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(Boolean);
+      const parts = (firstLine || '').split('|');
+      serverVersion = (parts[0] || '').trim();
+      currentDb = (parts[1] || '').trim();
+      currentUser = (parts[2] || '').trim();
+      currentSchema = (parts[3] || 'public').trim();
+      txReadOnly = (parts[4] || '').trim();
+    } catch (err) {
+      const isPsqlMissing =
+        err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'ENOENT';
+
+      if (!isPsqlMissing) {
+        const stderrMsg =
+          err && typeof err === 'object' && 'stderr' in err
+            ? String((err as { stderr?: string }).stderr || '').trim()
+            : '';
+        throw new Error(
+          stderrMsg || (err instanceof Error ? err.message : 'Falha ao conectar via psql.'),
+        );
+      }
+
+      // Fallback para ambiente local de desenvolvimento fora do container sem binário psql instalado
+      const slugEnv = sanitizeEnvIdentifier(cred.slug);
+      const connectionString = env[`TRG_PG_${slugEnv}_URL`];
+      if (!connectionString) {
+        throw new Error('URL de conexão PostgreSQL não preparada no ambiente.');
+      }
+      const sslMode = String(env[`TRG_PG_${slugEnv}_SSLMODE`] || 'prefer');
+      const client = new PgClient({
+        connectionString,
+        connectionTimeoutMillis: 12000,
+        ...(sslMode === 'require' ? { ssl: { rejectUnauthorized: false } } : {}),
+      });
+      try {
+        await client.connect();
+        const res = await client.query<{
+          server_version: string;
+          current_database: string;
+          current_user: string;
+          current_schema: string;
+          transaction_read_only: string;
+        }>(
+          "SELECT current_setting('server_version') AS server_version, current_database() AS current_database, current_user AS current_user, COALESCE(current_schema(), 'public') AS current_schema, current_setting('transaction_read_only') AS transaction_read_only",
+        );
+        const row = res.rows[0];
+        serverVersion = row?.server_version || '';
+        currentDb = row?.current_database || '';
+        currentUser = row?.current_user || '';
+        currentSchema = row?.current_schema || 'public';
+        txReadOnly = row?.transaction_read_only || '';
+        clientInfo = 'driver Node.js pg (binário psql disponível no container Docker)';
+      } finally {
+        await client.end().catch(() => undefined);
+      }
+    }
+
+    const modeLabel =
+      txReadOnly === 'on'
+        ? 'Somente leitura (transaction_read_only=on)'
+        : 'Leitura e escrita';
+    const useSshTunnel = String(cred.metadata?.useSshTunnel || 'false') === 'true';
+    const sshLabel = useSshTunnel
+      ? ` · Túnel SSH: ${String(cred.metadata?.sshCredentialSlug || cred.metadata?.sshCredentialName || 'ativo')}`
+      : '';
+
+    const lines = [
+      `PostgreSQL ${serverVersion || 'conectado'} autenticado com sucesso`,
+      `Banco: ${currentDb} (schema: ${currentSchema}) · Usuário: ${currentUser}`,
+      `Acesso: ${modeLabel}${sshLabel}`,
+      ...(clientInfo ? [`Cliente: ${clientInfo}`] : []),
+    ];
+
+    return {
+      message: lines.join('\n'),
+      detectedVersion: serverVersion,
+    };
+  }
+
+  private async startSshPortForwardTunnel(params: {
+    sshDir: string;
+    tunnelIndex: number;
+    sshCred: Credential;
+    sshSecrets: Record<string, unknown>;
+    targetHost: string;
+    targetPort: number;
+  }): Promise<{ localPort: number; child: ChildProcess }> {
+    const { sshDir, tunnelIndex, sshCred, sshSecrets, targetHost, targetPort } = params;
+    await mkdir(sshDir, { recursive: true, mode: 0o700 });
+
+    const sshHost = String(sshCred.metadata?.host || '').trim();
+    const sshPort = parseInt(String(sshCred.metadata?.port || '22'), 10) || 22;
+    const sshUsername = String(sshCred.metadata?.username || 'root').trim();
+    const privateKey = String(sshSecrets.privateKey || '').trim();
+    const sshPassword = String(sshSecrets.password || '');
+
+    if (!sshHost) {
+      throw new Error(`A credencial SSH "${sshCred.name}" não possui Host configurado.`);
+    }
+    if (!privateKey && !sshPassword) {
+      throw new Error(
+        `A credencial SSH "${sshCred.name}" não possui chave privada nem senha configurada.`,
+      );
+    }
+
+    const localPort = await allocateEphemeralPort();
+    const ctlSocketPath = path.join(sshDir, `t${tunnelIndex}.ctl`);
+    const knownHostsPath = path.join(sshDir, 'known_hosts');
+
+    const sshArgs: string[] = [
+      '-N',
+      '-M',
+      '-S',
+      ctlSocketPath,
+      '-o',
+      'ExitOnForwardFailure=yes',
+      '-o',
+      'ConnectTimeout=10',
+      '-o',
+      'ServerAliveInterval=15',
+      '-o',
+      'ServerAliveCountMax=3',
+      '-o',
+      'StrictHostKeyChecking=accept-new',
+      '-o',
+      `UserKnownHostsFile=${knownHostsPath}`,
+    ];
+
+    const spawnEnv: NodeJS.ProcessEnv = { ...process.env };
+
+    if (privateKey) {
+      const keyPath = path.join(sshDir, `t${tunnelIndex}.key`);
+      await writeFile(keyPath, privateKey.endsWith('\n') ? privateKey : `${privateKey}\n`, {
+        mode: 0o600,
+      });
+      await chmod(keyPath, 0o600);
+      sshArgs.push('-i', keyPath, '-o', 'IdentitiesOnly=yes');
+    }
+
+    if (sshPassword) {
+      const passPath = path.join(sshDir, `t${tunnelIndex}.pass`);
+      const askpassPath = path.join(sshDir, `t${tunnelIndex}.askpass.sh`);
+      const escapedPassPath = passPath.replace(/'/g, `'\\''`);
+      await writeFile(passPath, sshPassword, { mode: 0o600 });
+      await chmod(passPath, 0o600);
+      await writeFile(askpassPath, `#!/bin/sh\nexec cat '${escapedPassPath}'\n`, {
+        mode: 0o700,
+      });
+      await chmod(askpassPath, 0o700);
+      sshArgs.push('-o', 'BatchMode=no', '-o', 'NumberOfPasswordPrompts=1');
+      spawnEnv.SSH_ASKPASS = askpassPath;
+      spawnEnv.SSH_ASKPASS_REQUIRE = 'force';
+      spawnEnv.DISPLAY = 'triggerops:0';
+    } else {
+      sshArgs.push('-o', 'BatchMode=yes');
+    }
+
+    sshArgs.push(
+      '-p',
+      String(sshPort),
+      '-L',
+      `127.0.0.1:${localPort}:${targetHost}:${targetPort}`,
+      `${sshUsername}@${sshHost}`,
+    );
+
+    const child = spawn('ssh', sshArgs, {
+      env: spawnEnv,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4000) {
+        stderr += chunk.toString('utf8');
+      }
+    });
+
+    const startedAt = Date.now();
+    const timeoutMs = 14000;
+
+    await new Promise<void>((resolve, reject) => {
+      let finished = false;
+
+      const fail = (err: Error) => {
+        if (finished) return;
+        finished = true;
+        clearInterval(poller);
+        terminateChildProcess(child).catch(() => undefined);
+        reject(err);
+      };
+
+      child.once('error', (err) => {
+        fail(
+          new Error(
+            `Falha ao iniciar processo SSH para túnel "${sshCred.slug}": ${err.message}`,
+          ),
+        );
+      });
+
+      child.once('exit', (code) => {
+        const detail = stderr.trim();
+        fail(
+          new Error(
+            `Falha ao estabelecer túnel SSH via "${sshCred.name}" (${sshUsername}@${sshHost}:${sshPort} -> ${targetHost}:${targetPort}): ${
+              detail || `processo ssh encerrou com código ${code ?? -1}`
+            }`,
+          ),
+        );
+      });
+
+      const poller = setInterval(async () => {
+        if (finished) return;
+        if (Date.now() - startedAt > timeoutMs) {
+          fail(
+            new Error(
+              `Timeout ao estabelecer túnel SSH via "${sshCred.name}" (${sshUsername}@${sshHost}:${sshPort}).`,
+            ),
+          );
+          return;
+        }
+        try {
+          const st = await stat(ctlSocketPath);
+          if (st.isSocket()) {
+            finished = true;
+            clearInterval(poller);
+            resolve();
+          }
+        } catch {
+          // Control socket ainda não criado; aguarda próximo ciclo
+        }
+      }, 60);
+    });
+
+    return { localPort, child };
+  }
+
   /**
    * Injeta credenciais selecionadas de forma efêmera em um diretório isolado de execução.
    */
@@ -585,6 +1185,18 @@ export class CredentialsService {
     const env: Record<string, string> = {};
     const secretsToRedact: string[] = [];
     const sshEntries: string[] = [];
+    const sshPasswordsMap: {
+      byKey: Record<string, string>;
+      byUserHost: Record<string, string>;
+      byHost: Record<string, string>;
+      fallback: string;
+    } = {
+      byKey: {},
+      byUserHost: {},
+      byHost: {},
+      fallback: '',
+    };
+    let hasSshPassword = false;
     const sshHostsMeta: Array<{
       slug: string;
       name: string;
@@ -594,140 +1206,427 @@ export class CredentialsService {
       tags: string[];
     }> = [];
 
-    const sshDir = path.join(runDir, 'ssh');
+    const pgServiceEntries: string[] = [];
+    const pgPassLines: string[] = [];
+    const pgDatabasesMeta: Array<{
+      slug: string;
+      name: string;
+      service: string;
+      host: string;
+      port: number;
+      targetHost: string;
+      targetPort: number;
+      database: string;
+      username: string;
+      sslMode: string;
+      defaultSchema: string;
+      readOnly: boolean;
+      viaSshTunnel: boolean;
+      sshCredentialSlug: string | null;
+      tags: string[];
+    }> = [];
 
-    for (const cred of credentials) {
-      const secrets = this.cryptoService.decryptJson<Record<string, unknown>>(
-        cred.secretEncrypted,
+    const tunnelProcesses: ChildProcess[] = [];
+    let tunnelCounter = 0;
+
+    const cleanup = async () => {
+      await Promise.all(
+        tunnelProcesses.map((proc) => terminateChildProcess(proc).catch(() => undefined)),
       );
+    };
 
-      for (const val of Object.values(secrets)) {
-        if (typeof val === 'string' && val.trim().length >= 6) {
-          secretsToRedact.push(val.trim());
-        }
-      }
+    const sshDir = path.join(runDir, 'ssh');
+    const pgDir = path.join(runDir, 'pg');
 
-      if (cred.type === CredentialType.SSH) {
-        await mkdir(sshDir, { recursive: true, mode: 0o700 });
-        const host = String(cred.metadata?.host || '').trim();
-        const port = parseInt(String(cred.metadata?.port || '22'), 10) || 22;
-        const username = String(cred.metadata?.username || 'root').trim();
-        const privateKey = String(secrets.privateKey || '').trim();
-
-        let keyLine = '';
-        if (privateKey) {
-          const keyPath = path.join(sshDir, `${cred.slug}.key`);
-          await writeFile(keyPath, privateKey.endsWith('\n') ? privateKey : `${privateKey}\n`, {
-            mode: 0o600,
-          });
-          await chmod(keyPath, 0o600);
-          keyLine = `  IdentityFile ${keyPath}\n  IdentitiesOnly yes\n`;
-        }
-
-        sshEntries.push(
-          `Host ${cred.slug}\n` +
-            `  HostName ${host}\n` +
-            `  Port ${port}\n` +
-            `  User ${username}\n` +
-            keyLine +
-            `  StrictHostKeyChecking accept-new\n` +
-            `  UserKnownHostsFile ${path.join(sshDir, 'known_hosts')}\n`,
+    try {
+      for (const cred of credentials) {
+        const secrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+          cred.secretEncrypted,
         );
 
-        sshHostsMeta.push({
-          slug: cred.slug,
-          name: cred.name,
-          host,
-          port,
-          username,
-          tags: cred.tags,
-        });
-      } else if (cred.type === CredentialType.AWS_CLI) {
-        if (secrets.accessKeyId) env.AWS_ACCESS_KEY_ID = String(secrets.accessKeyId);
-        if (secrets.secretAccessKey) env.AWS_SECRET_ACCESS_KEY = String(secrets.secretAccessKey);
-        if (cred.metadata?.region) env.AWS_DEFAULT_REGION = String(cred.metadata.region);
-      } else if (cred.type === CredentialType.SUPABASE_CLI) {
-        if (secrets.accessToken) env.SUPABASE_ACCESS_TOKEN = String(secrets.accessToken);
-        if (cred.metadata?.projectRef) env.SUPABASE_PROJECT_REF = String(cred.metadata.projectRef);
-      } else if (cred.type === CredentialType.GITHUB_CLI) {
-        if (secrets.token) env.GH_TOKEN = String(secrets.token);
-        if (cred.metadata?.orgOrOwner) env.GH_OWNER = String(cred.metadata.orgOrOwner);
-      } else if (cred.type === CredentialType.UPTIME_KUMA) {
-        if (cred.metadata?.baseUrl) {
-          env.UPTIME_KUMA_URL = String(cred.metadata.baseUrl).trim().replace(/\/$/, '');
+        for (const val of Object.values(secrets)) {
+          if (typeof val === 'string' && val.trim().length >= 4) {
+            secretsToRedact.push(val.trim());
+          }
         }
-        if (secrets.apiKey) env.UPTIME_KUMA_API_KEY = String(secrets.apiKey).trim();
-        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
-          env.UPTIME_KUMA_INSECURE_TLS = 'true';
-        }
-      } else if (cred.type === CredentialType.PORTAINER) {
-        if (cred.metadata?.baseUrl) {
-          env.PORTAINER_URL = String(cred.metadata.baseUrl).trim().replace(/\/$/, '');
-        }
-        if (secrets.apiToken) env.PORTAINER_API_TOKEN = String(secrets.apiToken).trim();
-        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
-          env.PORTAINER_INSECURE_TLS = 'true';
-        }
-      } else if (cred.type === CredentialType.N8N) {
-        const baseUrl = normalizeN8nBaseUrl(String(cred.metadata?.baseUrl || ''));
-        if (baseUrl) {
-          env.N8N_URL = baseUrl;
-        }
-        if (secrets.apiKey) env.N8N_API_KEY = String(secrets.apiKey).trim();
-        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
-          env.N8N_INSECURE_TLS = 'true';
-        }
-      } else if (cred.type === CredentialType.DATADOG) {
-        const site = normalizeDatadogSite(String(cred.metadata?.site || ''));
-        const authMode =
-          String(cred.metadata?.authMode || 'pat') === 'legacy_keys' ? 'legacy_keys' : 'pat';
-        if (site) {
-          env.DD_SITE = site;
-          env.DD_API_URL = `https://api.${site}`;
-        }
-        env.DD_AUTH_MODE = authMode;
-        if (authMode === 'legacy_keys') {
-          if (secrets.apiKey) env.DD_API_KEY = String(secrets.apiKey).trim();
-          if (secrets.appKey) env.DD_APP_KEY = String(secrets.appKey).trim();
-        } else {
-          if (secrets.accessToken) env.DD_ACCESS_TOKEN = String(secrets.accessToken).trim();
-        }
-      } else if (cred.type === CredentialType.GRAFANA) {
-        const baseUrl = normalizeGrafanaBaseUrl(String(cred.metadata?.baseUrl || ''));
-        if (baseUrl) {
-          env.GRAFANA_URL = baseUrl;
-        }
-        if (secrets.serviceAccountToken) {
-          env.GRAFANA_TOKEN = String(secrets.serviceAccountToken).trim();
-        }
-        if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
-          env.GRAFANA_INSECURE_TLS = 'true';
-        }
-      } else if (cred.type === CredentialType.CUSTOM_ENV) {
-        const lines = String(secrets.envText || '').split(/\r?\n/);
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line || line.startsWith('#') || !line.includes('=')) continue;
-          const idx = line.indexOf('=');
-          const key = line.slice(0, idx).trim();
-          const val = line.slice(idx + 1).trim();
-          if (key) {
-            env[key] = val;
-            if (val.length >= 6) secretsToRedact.push(val);
+
+        if (cred.type === CredentialType.SSH) {
+          await mkdir(sshDir, { recursive: true, mode: 0o700 });
+          const host = String(cred.metadata?.host || '').trim();
+          const port = parseInt(String(cred.metadata?.port || '22'), 10) || 22;
+          const username = String(cred.metadata?.username || 'root').trim();
+          const privateKey = String(secrets.privateKey || '').trim();
+          const password = String(secrets.password || '');
+
+          let keyLine = '';
+          let keyPath = '';
+          if (privateKey) {
+            keyPath = path.join(sshDir, `${cred.slug}.key`);
+            await writeFile(keyPath, privateKey.endsWith('\n') ? privateKey : `${privateKey}\n`, {
+              mode: 0o600,
+            });
+            await chmod(keyPath, 0o600);
+            keyLine = `  IdentityFile ${keyPath}\n  IdentitiesOnly yes\n`;
+          }
+
+          let passwordLine = '';
+          if (password) {
+            hasSshPassword = true;
+            passwordLine = `  NumberOfPasswordPrompts 1\n`;
+            if (keyPath) sshPasswordsMap.byKey[keyPath] = password;
+            if (host) {
+              sshPasswordsMap.byUserHost[`${username}@${host}`] = password;
+              sshPasswordsMap.byHost[host] = password;
+            }
+            if (!sshPasswordsMap.fallback) {
+              sshPasswordsMap.fallback = password;
+            }
+          }
+
+          sshEntries.push(
+            `Host ${cred.slug}\n` +
+              `  HostName ${host}\n` +
+              `  Port ${port}\n` +
+              `  User ${username}\n` +
+              keyLine +
+              passwordLine +
+              `  StrictHostKeyChecking accept-new\n` +
+              `  UserKnownHostsFile ${path.join(sshDir, 'known_hosts')}\n`,
+          );
+
+          sshHostsMeta.push({
+            slug: cred.slug,
+            name: cred.name,
+            host,
+            port,
+            username,
+            tags: cred.tags,
+          });
+        } else if (cred.type === CredentialType.POSTGRESQL) {
+          await mkdir(pgDir, { recursive: true, mode: 0o700 });
+          const pgCfg = resolvePostgresConnectionConfig(cred.metadata, secrets);
+
+          if (pgCfg.password && pgCfg.password.length >= 4) {
+            secretsToRedact.push(pgCfg.password);
+            const encodedPwd = encodeURIComponent(pgCfg.password);
+            if (encodedPwd.length >= 4) {
+              secretsToRedact.push(encodedPwd);
+            }
+          }
+
+          let effectiveHost = pgCfg.host;
+          let effectivePort = pgCfg.port;
+          let sshCredentialSlug: string | null = null;
+
+          if (pgCfg.useSshTunnel) {
+            if (!pgCfg.sshCredentialId) {
+              throw new Error(
+                `A credencial PostgreSQL "${cred.name}" está com túnel SSH ativo, mas nenhuma credencial SSH foi vinculada.`,
+              );
+            }
+            const linkedSsh =
+              credentials.find(
+                (c) => c.id === pgCfg.sshCredentialId && c.type === CredentialType.SSH,
+              ) ||
+              (await this.credentialsRepo.findOne({
+                where: { id: pgCfg.sshCredentialId },
+              }));
+
+            if (!linkedSsh || linkedSsh.type !== CredentialType.SSH) {
+              throw new Error(
+                `A credencial SSH vinculada ao banco "${cred.name}" não foi encontrada ou foi removida.`,
+              );
+            }
+
+            const sshSecrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+              linkedSsh.secretEncrypted,
+            );
+            for (const val of Object.values(sshSecrets)) {
+              if (typeof val === 'string' && val.trim().length >= 4) {
+                secretsToRedact.push(val.trim());
+              }
+            }
+
+            const tunnel = await this.startSshPortForwardTunnel({
+              sshDir,
+              tunnelIndex: tunnelCounter++,
+              sshCred: linkedSsh,
+              sshSecrets,
+              targetHost: pgCfg.host,
+              targetPort: pgCfg.port,
+            });
+            tunnelProcesses.push(tunnel.child);
+            effectiveHost = '127.0.0.1';
+            effectivePort = tunnel.localPort;
+            sshCredentialSlug = linkedSsh.slug;
+          }
+
+          const optionFlags: string[] = [];
+          if (pgCfg.readOnly) {
+            optionFlags.push('-c default_transaction_read_only=on');
+          }
+          if (
+            pgCfg.defaultSchema &&
+            pgCfg.defaultSchema !== 'public' &&
+            /^[a-zA-Z_][a-zA-Z0-9_$]*$/.test(pgCfg.defaultSchema)
+          ) {
+            optionFlags.push(`-c search_path=${pgCfg.defaultSchema},public`);
+          }
+          if (pgCfg.extraParams.options) {
+            optionFlags.push(pgCfg.extraParams.options);
+          }
+          const combinedOptions = optionFlags.join(' ').trim();
+
+          const useHostAddrForTlsVerify =
+            pgCfg.useSshTunnel && pgCfg.sslMode === 'verify-full' && pgCfg.host !== '127.0.0.1';
+
+          const serviceLines = [
+            `[${cred.slug}]`,
+            `host=${useHostAddrForTlsVerify ? pgCfg.host : effectiveHost}`,
+            ...(useHostAddrForTlsVerify ? [`hostaddr=${effectiveHost}`] : []),
+            `port=${effectivePort}`,
+            `dbname=${pgCfg.database}`,
+            `user=${pgCfg.username}`,
+            `sslmode=${pgCfg.sslMode}`,
+            `connect_timeout=10`,
+            `application_name=trigger-ops`,
+          ];
+          if (combinedOptions) {
+            serviceLines.push(`options=${combinedOptions}`);
+          }
+          for (const [extraKey, extraVal] of Object.entries(pgCfg.extraParams)) {
+            if (
+              extraKey !== 'options' &&
+              /^[a-z_][a-z0-9_]*$/i.test(extraKey) &&
+              !extraVal.includes('\n')
+            ) {
+              serviceLines.push(`${extraKey}=${extraVal}`);
+            }
+          }
+          pgServiceEntries.push(serviceLines.join('\n'));
+
+          if (pgCfg.password) {
+            const passHosts = useHostAddrForTlsVerify
+              ? [pgCfg.host, effectiveHost]
+              : [effectiveHost];
+            for (const h of passHosts) {
+              pgPassLines.push(
+                [
+                  escapePgPassField(h),
+                  escapePgPassField(String(effectivePort)),
+                  escapePgPassField(pgCfg.database),
+                  escapePgPassField(pgCfg.username),
+                  escapePgPassField(pgCfg.password),
+                ].join(':'),
+              );
+              pgPassLines.push(
+                [
+                  escapePgPassField(h),
+                  escapePgPassField(String(effectivePort)),
+                  '*',
+                  escapePgPassField(pgCfg.username),
+                  escapePgPassField(pgCfg.password),
+                ].join(':'),
+              );
+            }
+          }
+
+          const slugEnv = sanitizeEnvIdentifier(cred.slug);
+          const urlAuth = pgCfg.password
+            ? `${encodeURIComponent(pgCfg.username)}:${encodeURIComponent(pgCfg.password)}`
+            : encodeURIComponent(pgCfg.username);
+          const urlParams = new URLSearchParams();
+          urlParams.set(
+            'sslmode',
+            useHostAddrForTlsVerify ? 'require' : pgCfg.sslMode,
+          );
+          if (combinedOptions) {
+            urlParams.set('options', combinedOptions);
+          }
+          for (const [extraKey, extraVal] of Object.entries(pgCfg.extraParams)) {
+            if (extraKey !== 'options') {
+              urlParams.set(extraKey, extraVal);
+            }
+          }
+          const effectiveUrl = `postgresql://${urlAuth}@${effectiveHost}:${effectivePort}/${encodeURIComponent(
+            pgCfg.database,
+          )}?${urlParams.toString()}`;
+
+          if (pgCfg.password) {
+            secretsToRedact.push(effectiveUrl);
+          }
+
+          env[`TRG_PG_${slugEnv}_SERVICE`] = cred.slug;
+          env[`TRG_PG_${slugEnv}_URL`] = effectiveUrl;
+          env[`TRG_PG_${slugEnv}_HOST`] = effectiveHost;
+          env[`TRG_PG_${slugEnv}_PORT`] = String(effectivePort);
+          env[`TRG_PG_${slugEnv}_DATABASE`] = pgCfg.database;
+          env[`TRG_PG_${slugEnv}_USER`] = pgCfg.username;
+          env[`TRG_PG_${slugEnv}_SSLMODE`] = pgCfg.sslMode;
+          env[`TRG_PG_${slugEnv}_READ_ONLY`] = pgCfg.readOnly ? 'true' : 'false';
+
+          pgDatabasesMeta.push({
+            slug: cred.slug,
+            name: cred.name,
+            service: cred.slug,
+            host: effectiveHost,
+            port: effectivePort,
+            targetHost: pgCfg.host,
+            targetPort: pgCfg.port,
+            database: pgCfg.database,
+            username: pgCfg.username,
+            sslMode: pgCfg.sslMode,
+            defaultSchema: pgCfg.defaultSchema,
+            readOnly: pgCfg.readOnly,
+            viaSshTunnel: pgCfg.useSshTunnel,
+            sshCredentialSlug,
+            tags: cred.tags,
+          });
+        } else if (cred.type === CredentialType.AWS_CLI) {
+          if (secrets.accessKeyId) env.AWS_ACCESS_KEY_ID = String(secrets.accessKeyId);
+          if (secrets.secretAccessKey) env.AWS_SECRET_ACCESS_KEY = String(secrets.secretAccessKey);
+          if (cred.metadata?.region) env.AWS_DEFAULT_REGION = String(cred.metadata.region);
+        } else if (cred.type === CredentialType.SUPABASE_CLI) {
+          if (secrets.accessToken) env.SUPABASE_ACCESS_TOKEN = String(secrets.accessToken);
+          if (cred.metadata?.projectRef)
+            env.SUPABASE_PROJECT_REF = String(cred.metadata.projectRef);
+        } else if (cred.type === CredentialType.GITHUB_CLI) {
+          if (secrets.token) env.GH_TOKEN = String(secrets.token);
+          if (cred.metadata?.orgOrOwner) env.GH_OWNER = String(cred.metadata.orgOrOwner);
+        } else if (cred.type === CredentialType.UPTIME_KUMA) {
+          if (cred.metadata?.baseUrl) {
+            env.UPTIME_KUMA_URL = String(cred.metadata.baseUrl).trim().replace(/\/$/, '');
+          }
+          if (secrets.apiKey) env.UPTIME_KUMA_API_KEY = String(secrets.apiKey).trim();
+          if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+            env.UPTIME_KUMA_INSECURE_TLS = 'true';
+          }
+        } else if (cred.type === CredentialType.PORTAINER) {
+          if (cred.metadata?.baseUrl) {
+            env.PORTAINER_URL = String(cred.metadata.baseUrl).trim().replace(/\/$/, '');
+          }
+          if (secrets.apiToken) env.PORTAINER_API_TOKEN = String(secrets.apiToken).trim();
+          if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+            env.PORTAINER_INSECURE_TLS = 'true';
+          }
+        } else if (cred.type === CredentialType.N8N) {
+          const baseUrl = normalizeN8nBaseUrl(String(cred.metadata?.baseUrl || ''));
+          if (baseUrl) {
+            env.N8N_URL = baseUrl;
+          }
+          if (secrets.apiKey) env.N8N_API_KEY = String(secrets.apiKey).trim();
+          if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+            env.N8N_INSECURE_TLS = 'true';
+          }
+        } else if (cred.type === CredentialType.DATADOG) {
+          const site = normalizeDatadogSite(String(cred.metadata?.site || ''));
+          const authMode =
+            String(cred.metadata?.authMode || 'pat') === 'legacy_keys' ? 'legacy_keys' : 'pat';
+          if (site) {
+            env.DD_SITE = site;
+            env.DD_API_URL = `https://api.${site}`;
+          }
+          env.DD_AUTH_MODE = authMode;
+          if (authMode === 'legacy_keys') {
+            if (secrets.apiKey) env.DD_API_KEY = String(secrets.apiKey).trim();
+            if (secrets.appKey) env.DD_APP_KEY = String(secrets.appKey).trim();
+          } else {
+            if (secrets.accessToken) env.DD_ACCESS_TOKEN = String(secrets.accessToken).trim();
+          }
+        } else if (cred.type === CredentialType.GRAFANA) {
+          const baseUrl = normalizeGrafanaBaseUrl(String(cred.metadata?.baseUrl || ''));
+          if (baseUrl) {
+            env.GRAFANA_URL = baseUrl;
+          }
+          if (secrets.serviceAccountToken) {
+            env.GRAFANA_TOKEN = String(secrets.serviceAccountToken).trim();
+          }
+          if (String(cred.metadata?.allowInsecureTls || '') === 'true') {
+            env.GRAFANA_INSECURE_TLS = 'true';
+          }
+        } else if (cred.type === CredentialType.CUSTOM_ENV) {
+          const lines = String(secrets.envText || '').split(/\r?\n/);
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || line.startsWith('#') || !line.includes('=')) continue;
+            const idx = line.indexOf('=');
+            const key = line.slice(0, idx).trim();
+            const val = line.slice(idx + 1).trim();
+            if (key) {
+              env[key] = val;
+              if (val.length >= 4) secretsToRedact.push(val);
+            }
           }
         }
       }
+
+      if (sshEntries.length > 0) {
+        const sshConfigPath = path.join(sshDir, 'config');
+        const sshHostsJsonPath = path.join(sshDir, 'hosts.json');
+        await writeFile(sshConfigPath, sshEntries.join('\n'), { mode: 0o600 });
+        await writeFile(sshHostsJsonPath, JSON.stringify(sshHostsMeta, null, 2), { mode: 0o600 });
+        env.TRG_SSH_CONFIG = sshConfigPath;
+        env.TRG_SSH_HOSTS_JSON = sshHostsJsonPath;
+
+        if (hasSshPassword) {
+          const passwordsJsonPath = path.join(sshDir, 'passwords.json');
+          const askpassScriptPath = path.join(sshDir, 'askpass.py');
+          await writeFile(passwordsJsonPath, JSON.stringify(sshPasswordsMap), { mode: 0o600 });
+          await chmod(passwordsJsonPath, 0o600);
+          const askpassCode = [
+            '#!/usr/bin/env python3',
+            'import json, sys',
+            `with open(${JSON.stringify(passwordsJsonPath)}, 'r', encoding='utf-8') as f:`,
+            '    data = json.load(f)',
+            'prompt = sys.argv[1] if len(sys.argv) > 1 else ""',
+            'for k, v in data.get("byKey", {}).items():',
+            '    if k in prompt:',
+            '        sys.stdout.write(v); sys.exit(0)',
+            'for k, v in data.get("byUserHost", {}).items():',
+            '    if k in prompt:',
+            '        sys.stdout.write(v); sys.exit(0)',
+            'for k, v in data.get("byHost", {}).items():',
+            '    if k in prompt:',
+            '        sys.stdout.write(v); sys.exit(0)',
+            'sys.stdout.write(data.get("fallback", ""))',
+            '',
+          ].join('\n');
+          await writeFile(askpassScriptPath, askpassCode, { mode: 0o700 });
+          await chmod(askpassScriptPath, 0o700);
+          env.SSH_ASKPASS = askpassScriptPath;
+          env.SSH_ASKPASS_REQUIRE = 'force';
+          env.DISPLAY = 'triggerops:0';
+        }
+      }
+
+      if (pgServiceEntries.length > 0) {
+        const pgServicePath = path.join(pgDir, 'pg_service.conf');
+        const pgPassPath = path.join(pgDir, '.pgpass');
+        const pgDatabasesJsonPath = path.join(pgDir, 'databases.json');
+
+        await writeFile(pgServicePath, `${pgServiceEntries.join('\n\n')}\n`, { mode: 0o600 });
+        await chmod(pgServicePath, 0o600);
+        await writeFile(pgPassPath, `${pgPassLines.join('\n')}\n`, { mode: 0o600 });
+        await chmod(pgPassPath, 0o600);
+        await writeFile(pgDatabasesJsonPath, JSON.stringify(pgDatabasesMeta, null, 2), {
+          mode: 0o600,
+        });
+        await chmod(pgDatabasesJsonPath, 0o600);
+
+        env.PGSERVICEFILE = pgServicePath;
+        env.PGPASSFILE = pgPassPath;
+        env.TRG_PG_SERVICE_FILE = pgServicePath;
+        env.TRG_PG_DATABASES_JSON = pgDatabasesJsonPath;
+
+        if (pgDatabasesMeta.length === 1) {
+          env.PGSERVICE = pgDatabasesMeta[0].service;
+        }
+      }
+    } catch (err) {
+      await cleanup();
+      throw err;
     }
 
-    if (sshEntries.length > 0) {
-      const sshConfigPath = path.join(sshDir, 'config');
-      const sshHostsJsonPath = path.join(sshDir, 'hosts.json');
-      await writeFile(sshConfigPath, sshEntries.join('\n'), { mode: 0o600 });
-      await writeFile(sshHostsJsonPath, JSON.stringify(sshHostsMeta, null, 2), { mode: 0o600 });
-      env.TRG_SSH_CONFIG = sshConfigPath;
-      env.TRG_SSH_HOSTS_JSON = sshHostsJsonPath;
-    }
-
-    return { env, secretsToRedact };
+    return { env, secretsToRedact, cleanup };
   }
 }
