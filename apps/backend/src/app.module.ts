@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiProvidersModule } from './ai-providers/ai-providers.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
 import { ArtifactsModule } from './artifacts/artifacts.module';
+import { AttachmentsModule } from './attachments/attachments.module';
 import { AuthModule } from './auth/auth.module';
 import { AutomationsModule } from './automations/automations.module';
 import { ChannelsModule } from './channels/channels.module';
@@ -26,6 +27,7 @@ import { AddDeepSeekApiProviderDriver1700000000011 } from './database/migrations
 import { AddPlaygroundExecutions1700000000012 } from './database/migrations/1700000000012-AddPlaygroundExecutions';
 import { AddPostgresqlCredentialType1700000000013 } from './database/migrations/1700000000013-AddPostgresqlCredentialType';
 import { AddArtifactContainerStorage1700000000014 } from './database/migrations/1700000000014-AddArtifactContainerStorage';
+import { AddAttachments1700000000015 } from './database/migrations/1700000000015-AddAttachments';
 import { ExecutionsModule } from './executions/executions.module';
 import { HealthModule } from './health/health.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -65,6 +67,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
           AddPlaygroundExecutions1700000000012,
           AddPostgresqlCredentialType1700000000013,
           AddArtifactContainerStorage1700000000014,
+          AddAttachments1700000000015,
         ],
         migrationsRun: true,
         synchronize: false,
@@ -92,6 +95,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     RepositoriesModule,
     ExecutionsModule,
     ArtifactsModule,
+    AttachmentsModule,
     WebhooksModule,
     SettingsModule,
     HealthModule,

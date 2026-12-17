@@ -1,8 +1,136 @@
-import { generateText, LanguageModel, stepCountIs } from 'ai';
-import { AiExecutionRequest, AiExecutionResult } from '../ai-provider.interface';
-import { createLocalAgentTools } from './local-tools';
+import { generateText, LanguageModel, stepCountIs, UserContent } from 'ai';
+import { readFile } from 'fs/promises';
+import {
+  isImageMimeOrExt,
+  isOfficeExtractableExt,
+  isPdfMimeOrExt,
+} from '../../attachments/attachment-formats.util';
+import {
+  extractOfficeText,
+  extractPdfText,
+} from '../../attachments/attachment-parser.util';
+import {
+  AiExecutionRequest,
+  AiExecutionResult,
+  AiInputAttachment,
+} from '../ai-provider.interface';
+import {
+  createLocalAgentTools,
+  supportsNativeImageMultimodal,
+  supportsNativePdfMultimodal,
+} from './local-tools';
 
 const DEFAULT_MAX_TURNS = 25;
+const MAX_INLINE_TEXT_PER_ATTACHMENT = 48_000;
+const MAX_INLINE_BINARY_BYTES = 15 * 1024 * 1024; // 15 MB
+
+async function buildNoToolsMultimodalUserContent(params: {
+  prompt: string;
+  attachments: AiInputAttachment[];
+  providerLabel: string;
+  modelSlug?: string | null;
+  onLogLine: (line: string) => void;
+}): Promise<UserContent> {
+  const { prompt, attachments, providerLabel, modelSlug, onLogLine } = params;
+  const parts: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; image: Buffer; mediaType?: string }
+    | { type: 'file'; data: Buffer; mediaType: string; filename?: string }
+  > = [{ type: 'text', text: prompt }];
+
+  for (const att of attachments) {
+    try {
+      if (isImageMimeOrExt(att.mimeType, att.extension)) {
+        if (
+          supportsNativeImageMultimodal(providerLabel, modelSlug) &&
+          att.sizeBytes <= MAX_INLINE_BINARY_BYTES
+        ) {
+          const buf = await readFile(att.runtimePath);
+          parts.push({
+            type: 'image',
+            image: buf,
+            mediaType: att.mimeType,
+          });
+          onLogLine(
+            `[${providerLabel}] Anexo de imagem injetado via mensagem multimodal: ${att.filename}`,
+          );
+        } else {
+          parts.push({
+            type: 'text',
+            text: `\n\n[Nota: anexo de imagem "${att.filename}" não pôde ser anexado diretamente para este modelo/tamanho.]`,
+          });
+        }
+        continue;
+      }
+
+      if (isPdfMimeOrExt(att.mimeType, att.extension)) {
+        if (
+          supportsNativePdfMultimodal(providerLabel) &&
+          att.sizeBytes <= MAX_INLINE_BINARY_BYTES
+        ) {
+          const buf = await readFile(att.runtimePath);
+          parts.push({
+            type: 'file',
+            data: buf,
+            mediaType: 'application/pdf',
+            filename: att.filename,
+          });
+          onLogLine(
+            `[${providerLabel}] Anexo PDF injetado via FilePart multimodal nativo: ${att.filename}`,
+          );
+        } else {
+          const extracted = await extractPdfText(att.runtimePath);
+          const body = extracted.ok && extracted.text
+            ? extracted.text.slice(0, MAX_INLINE_TEXT_PER_ATTACHMENT)
+            : '[Não foi possível extrair camada de texto deste PDF.]';
+          parts.push({
+            type: 'text',
+            text: `\n\n--- [Conteúdo extraído do PDF: ${att.filename}] ---\n${body}`,
+          });
+          onLogLine(`[${providerLabel}] Anexo PDF injetado via texto extraído: ${att.filename}`);
+        }
+        continue;
+      }
+
+      if (isOfficeExtractableExt(att.extension)) {
+        let extractedText = '';
+        if (att.extractedTextPath) {
+          extractedText = await readFile(att.extractedTextPath, 'utf8').catch(() => '');
+        }
+        if (!extractedText) {
+          const res = await extractOfficeText(
+            att.runtimePath,
+            att.extension.toLowerCase() === '.xlsx' ? 'xlsx' : 'docx',
+          );
+          extractedText = res.text;
+        }
+        parts.push({
+          type: 'text',
+          text: `\n\n--- [Conteúdo extraído do anexo: ${att.filename}] ---\n${extractedText.slice(0, MAX_INLINE_TEXT_PER_ATTACHMENT)}`,
+        });
+        onLogLine(`[${providerLabel}] Anexo Office extraído e injetado: ${att.filename}`);
+        continue;
+      }
+
+      if (!att.isBinary) {
+        const raw = await readFile(att.runtimePath, 'utf8');
+        parts.push({
+          type: 'text',
+          text: `\n\n--- [Conteúdo do anexo: ${att.filename}] ---\n${raw.slice(0, MAX_INLINE_TEXT_PER_ATTACHMENT)}`,
+        });
+        onLogLine(`[${providerLabel}] Anexo textual injetado: ${att.filename}`);
+      }
+    } catch (err) {
+      onLogLine(
+        `[${providerLabel}] Aviso: falha ao carregar anexo "${att.filename}": ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  return parts;
+}
 
 export interface RunApiAgentParams {
   model: LanguageModel;
@@ -22,8 +150,9 @@ function buildSystemPrompt(workingDir: string, enableTools: boolean): string {
   if (enableTools) {
     base.push(
       `Você tem acesso a ferramentas locais (run_shell, read_file, write_file, edit_file, list_files) executadas no diretório de trabalho "${workingDir}".`,
-      'Todas as credenciais, repositórios, variáveis $TRG_* ($TRG_RUN_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, $PGSERVICEFILE, $TRG_PG_DATABASES_JSON, etc.) já estão carregadas no ambiente de run_shell.',
-      'Use as ferramentas sempre que precisar coletar dados, executar comandos, inspecionar repositórios, gravar artefatos em $TRG_ARTIFACTS_DIR ou criar $TRG_SKIP_NOTIFY_FILE.',
+      'Todas as credenciais, repositórios, anexos de entrada e variáveis $TRG_* ($TRG_RUN_DIR, $TRG_ATTACHMENTS_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, $PGSERVICEFILE, $TRG_PG_DATABASES_JSON, etc.) já estão carregadas no ambiente de run_shell.',
+      'A ferramenta read_file suporta arquivos de texto, código, CSV, JSON, PDFs (multimodal nativo ou texto extraído), planilhas Excel (.xlsx), documentos Word (.docx) e imagens (.png, .jpg, .webp).',
+      'Use as ferramentas sempre que precisar ler anexos em $TRG_ATTACHMENTS_DIR, coletar dados, executar comandos, inspecionar repositórios, gravar artefatos em $TRG_ARTIFACTS_DIR ou criar $TRG_SKIP_NOTIFY_FILE.',
     );
   }
 
@@ -84,6 +213,7 @@ export async function runApiAgent(params: RunApiAgentParams): Promise<AiExecutio
         workingDir: req.workingDir,
         env: req.env,
         providerLabel,
+        modelSlug: req.model,
         abortSignal: controller.signal,
         defaultCommandTimeoutSec: Math.min(120, Math.max(15, Math.floor((req.timeoutSec || 300) / 2))),
         onLogLine: req.onLogLine,
@@ -98,10 +228,29 @@ export async function runApiAgent(params: RunApiAgentParams): Promise<AiExecutio
       `[${providerLabel}] Iniciando execução via API (ferramentas: ${enableTools ? 'ativas' : 'desativadas'}, maxTurns: ${maxTurns})...`,
     );
 
+    const shouldInjectNoToolsAttachments =
+      !enableTools && Array.isArray(req.attachments) && req.attachments.length > 0;
+    const promptInput = shouldInjectNoToolsAttachments
+      ? {
+          messages: [
+            {
+              role: 'user' as const,
+              content: await buildNoToolsMultimodalUserContent({
+                prompt: req.prompt,
+                attachments: req.attachments!,
+                providerLabel,
+                modelSlug: req.model,
+                onLogLine: req.onLogLine,
+              }),
+            },
+          ],
+        }
+      : { prompt: req.prompt };
+
     const result = await generateText({
       model,
       system: buildSystemPrompt(req.workingDir, enableTools),
-      prompt: req.prompt,
+      ...promptInput,
       ...(tools ? { tools, stopWhen: stepCountIs(maxTurns) } : {}),
       ...(maxOutputTokens ? { maxOutputTokens } : {}),
       ...(providerOptions ? { providerOptions } : {}),

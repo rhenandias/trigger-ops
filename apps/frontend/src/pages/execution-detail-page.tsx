@@ -16,6 +16,7 @@ import {
   Globe,
   Loader2,
   Lock,
+  Paperclip,
   RefreshCw,
   Send,
   Terminal,
@@ -29,6 +30,10 @@ import {
   getArtifactExtension,
   triggerArtifactDownload,
 } from '@/components/artifact-content-viewer'
+import {
+  formatFileSize,
+  renderAttachmentIcon,
+} from '@/components/attachments-uploader'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
 import { toastError, toastSuccess } from '@/components/ui/toast'
@@ -167,8 +172,14 @@ export function ExecutionDetailPage() {
   )
   const [detail, setDetail] = useState<ExecutionDetail | null>(null)
   const [liveLines, setLiveLines] = useState<string[]>([])
-  const [activeTab, setActiveTab] = useState<'response' | 'artifacts' | 'logs' | 'deliveries' | 'meta'>(() =>
-    searchParams.get('tab') === 'artifacts' ? 'artifacts' : 'response',
+  const [activeTab, setActiveTab] = useState<
+    'response' | 'artifacts' | 'attachments' | 'logs' | 'deliveries' | 'meta'
+  >(() =>
+    searchParams.get('tab') === 'artifacts'
+      ? 'artifacts'
+      : searchParams.get('tab') === 'attachments'
+        ? 'attachments'
+        : 'response',
   )
   const [initialTabSet, setInitialTabSet] = useState(false)
   const [showRawResponse, setShowRawResponse] = useState(false)
@@ -197,6 +208,8 @@ export function ExecutionDetailPage() {
       const requestedTab = searchParams.get('tab')
       if (requestedTab === 'artifacts') {
         setActiveTab('artifacts')
+      } else if (requestedTab === 'attachments') {
+        setActiveTab('attachments')
       } else {
         const runningNow = data.status === 'RUNNING' || data.status === 'QUEUED'
         setActiveTab(runningNow ? 'logs' : 'response')
@@ -430,6 +443,9 @@ export function ExecutionDetailPage() {
                   state: {
                     playgroundConfig: detail.playgroundConfig,
                     inputArgs: detail.inputArgs,
+                    attachments: (detail.attachments || []).filter(
+                      (a) => a.storedInContainer && !a.ephemeralPurged,
+                    ),
                   },
                 })
               }
@@ -474,7 +490,9 @@ export function ExecutionDetailPage() {
       <Tabs
         value={activeTab}
         onValueChange={(v) =>
-          setActiveTab(v as 'response' | 'artifacts' | 'logs' | 'deliveries' | 'meta')
+          setActiveTab(
+            v as 'response' | 'artifacts' | 'attachments' | 'logs' | 'deliveries' | 'meta',
+          )
         }
         className="space-y-4"
       >
@@ -486,6 +504,10 @@ export function ExecutionDetailPage() {
           <TabsTrigger value="artifacts" className="gap-2">
             <FileText className="size-4 text-indigo-600 dark:text-indigo-400" />
             Artefatos ({detail.artifacts?.length || 0})
+          </TabsTrigger>
+          <TabsTrigger value="attachments" className="gap-2">
+            <Paperclip className="size-4 text-cyan-600 dark:text-cyan-400" />
+            Anexos ({detail.attachments?.length || 0})
           </TabsTrigger>
           <TabsTrigger value="logs" className="gap-2">
             <Terminal className="size-4 text-emerald-600 dark:text-emerald-400" />
@@ -733,6 +755,99 @@ export function ExecutionDetailPage() {
               )
             })
           )}
+        </TabsContent>
+
+        <TabsContent value="attachments">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Anexos de Entrada</CardTitle>
+              <CardDescription>
+                Arquivos fornecidos como insumo para o agente nesta execução.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!detail.attachments || detail.attachments.length === 0 ? (
+                <div className="rounded-md border bg-muted/30 p-4 text-sm text-muted-foreground">
+                  Nenhum anexo de entrada foi utilizado nesta execução.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Arquivo</TableHead>
+                      <TableHead>Origem</TableHead>
+                      <TableHead>Tipo / MIME</TableHead>
+                      <TableHead>Tamanho</TableHead>
+                      <TableHead>Armazenamento</TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detail.attachments.map((att) => (
+                      <TableRow key={att.id}>
+                        <TableCell className="font-medium">
+                          <div className="flex items-center gap-2">
+                            {renderAttachmentIcon(att.extension, att.mimeType)}
+                            <span className="truncate">{att.filename}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="text-[11px]">
+                            {att.origin === 'AUTOMATION'
+                              ? 'Fixo da Automação'
+                              : 'Avulso da Execução'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {att.mimeType}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {formatFileSize(att.sizeBytes)}
+                        </TableCell>
+                        <TableCell>
+                          {att.storedInContainer && !att.ephemeralPurged ? (
+                            <Badge
+                              variant="secondary"
+                              className="gap-1 text-[11px] text-emerald-700 dark:text-emerald-400"
+                            >
+                              <CheckCircle2 className="size-3" />
+                              Salvo no container
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="text-[11px] text-muted-foreground"
+                            >
+                              Removido após execução (modo efêmero)
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {att.storedInContainer && !att.ephemeralPurged ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              render={
+                                <a
+                                  href={api.getAttachmentDownloadUrl(att.id)}
+                                  download={att.filename}
+                                />
+                              }
+                            >
+                              <Download className="mr-1.5 size-3.5" />
+                              Baixar
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="logs">

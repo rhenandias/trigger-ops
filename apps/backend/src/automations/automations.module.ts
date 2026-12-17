@@ -1,6 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AttachmentsModule } from '../attachments/attachments.module';
 import { CryptoModule } from '../crypto/crypto.module';
 import {
   AiProvider,
@@ -26,6 +27,7 @@ import { CronSchedulerService } from './cron-scheduler.service';
     ]),
     BullModule.registerQueue({ name: 'automation-executions' }),
     CryptoModule,
+    AttachmentsModule,
   ],
   controllers: [AutomationsController],
   providers: [AutomationsService, CronSchedulerService],

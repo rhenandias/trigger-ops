@@ -7,10 +7,13 @@ import Redis from 'ioredis';
 import { Observable } from 'rxjs';
 import { Repository } from 'typeorm';
 import { ArtifactsService } from '../artifacts/artifacts.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import {
   AiProvider,
   Execution,
   ExecutionArtifact,
+  ExecutionAttachment,
+  ExecutionAttachmentOrigin,
   ExecutionMode,
   ExecutionStatus,
   PlaygroundExecutionConfig,
@@ -32,11 +35,14 @@ export class ExecutionsService {
     private readonly executionsRepo: Repository<Execution>,
     @InjectRepository(ExecutionArtifact)
     private readonly artifactsRepo: Repository<ExecutionArtifact>,
+    @InjectRepository(ExecutionAttachment)
+    private readonly executionAttachmentsRepo: Repository<ExecutionAttachment>,
     @InjectRepository(AiProvider)
     private readonly aiProvidersRepo: Repository<AiProvider>,
     @InjectQueue('automation-executions')
     private readonly execQueue: Queue,
     private readonly artifactsService: ArtifactsService,
+    private readonly attachmentsService: AttachmentsService,
     private readonly configService: ConfigService,
   ) {
     this.redisPub = this.createRedisClient();
@@ -88,6 +94,12 @@ export class ExecutionsService {
       }
     }
 
+    const validatedAttachments =
+      dto.attachmentIds && dto.attachmentIds.length > 0
+        ? await this.attachmentsService.findByIdsOrFail(dto.attachmentIds)
+        : [];
+    const attachmentIds = validatedAttachments.map((a) => a.id);
+
     const artifactsEnabled = Boolean(dto.artifactsEnabled);
     const playgroundConfig: PlaygroundExecutionConfig = {
       title: dto.title?.trim() || undefined,
@@ -107,6 +119,7 @@ export class ExecutionsService {
       repositoryBindings: dto.repositoryBindings ?? [],
       artifactsEnabled,
       artifactsPublicByDefault: Boolean(artifactsEnabled && dto.artifactsPublicByDefault),
+      attachmentIds,
     };
 
     const exec = this.executionsRepo.create({
@@ -122,6 +135,15 @@ export class ExecutionsService {
     });
 
     const saved = await this.executionsRepo.save(exec);
+    if (attachmentIds.length > 0) {
+      await this.attachmentsService.bindExecutionAttachments(
+        saved.id,
+        attachmentIds.map((attachmentId) => ({
+          attachmentId,
+          origin: ExecutionAttachmentOrigin.ADHOC,
+        })),
+      );
+    }
     await this.execQueue.add(
       'run-execution',
       { executionId: saved.id },
@@ -196,6 +218,7 @@ export class ExecutionsService {
 
     const rows = await qb.getMany();
     const countMap = new Map<string, number>();
+    const attachmentCountMap = new Map<string, number>();
 
     if (rows.length > 0) {
       const ids = rows.map((r) => r.id);
@@ -209,6 +232,18 @@ export class ExecutionsService {
 
       for (const row of counts) {
         countMap.set(row.executionId, parseInt(row.count, 10) || 0);
+      }
+
+      const attCounts = await this.executionAttachmentsRepo
+        .createQueryBuilder('exa')
+        .select('exa.executionId', 'executionId')
+        .addSelect('COUNT(exa.id)', 'count')
+        .where('exa.executionId IN (:...ids)', { ids })
+        .groupBy('exa.executionId')
+        .getRawMany<{ executionId: string; count: string }>();
+
+      for (const row of attCounts) {
+        attachmentCountMap.set(row.executionId, parseInt(row.count, 10) || 0);
       }
     }
 
@@ -225,6 +260,7 @@ export class ExecutionsService {
       exitCode: e.exitCode,
       durationMs: e.durationMs,
       artifactsCount: countMap.get(e.id) ?? 0,
+      attachmentsCount: attachmentCountMap.get(e.id) ?? 0,
       startedAt: e.startedAt,
       finishedAt: e.finishedAt,
       createdAt: e.createdAt,
@@ -240,7 +276,10 @@ export class ExecutionsService {
       throw new NotFoundException('Execução não encontrada.');
     }
     const appUrl = this.configService.get<string>('APP_URL', 'http://localhost:8080').replace(/\/$/, '');
-    const artifacts = await this.artifactsService.listByExecution(exec.id);
+    const [artifacts, attachments] = await Promise.all([
+      this.artifactsService.listByExecution(exec.id),
+      this.attachmentsService.listByExecution(exec.id),
+    ]);
     return {
       id: exec.id,
       automationId: exec.automationId,
@@ -267,6 +306,7 @@ export class ExecutionsService {
         ? `${appUrl}/p/executions/${exec.publicArtifactsToken}/artifacts`
         : null,
       artifacts,
+      attachments,
       deliveries: (exec.deliveries ?? []).map((d) => ({
         id: d.id,
         channelId: d.channelId,

@@ -10,6 +10,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { AiProvider } from './ai-provider.entity';
+import { AutomationAttachment } from './attachment.entity';
 import { CodeRepository } from './code-repository.entity';
 import { Credential } from './credential.entity';
 import { NotificationChannel } from './notification-channel.entity';
@@ -141,6 +142,9 @@ export class Automation {
 
   @OneToMany(() => AutomationRepository, (ar) => ar.automation, { cascade: true })
   repositories: AutomationRepository[];
+
+  @OneToMany(() => AutomationAttachment, (aa) => aa.automation, { cascade: true })
+  attachments: AutomationAttachment[];
 
   @Column({ name: 'artifacts_enabled', default: false })
   artifactsEnabled: boolean;

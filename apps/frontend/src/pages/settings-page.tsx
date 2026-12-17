@@ -9,6 +9,7 @@ import {
   KeyRound,
   Loader2,
   Palette,
+  Paperclip,
   Plus,
   RotateCcw,
   Save,
@@ -92,6 +93,7 @@ import {
   type ApiKeyItem,
   type ArtifactExtensionRule,
   type ArtifactSettingsConfig,
+  type AttachmentSettingsConfig,
   type CreatedApiKey,
   type ManagedUser,
   type PromptTemplateConfig,
@@ -120,11 +122,17 @@ const CLIENT_EXTENSION_HINTS: Record<
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     isBinary: true,
   },
+  '.docx': {
+    label: 'Documento Word (DOCX)',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    isBinary: true,
+  },
   '.pdf': { label: 'Documento PDF', mimeType: 'application/pdf', isBinary: true },
   '.png': { label: 'Imagem PNG', mimeType: 'image/png', isBinary: true },
   '.jpg': { label: 'Imagem JPEG', mimeType: 'image/jpeg', isBinary: true },
   '.jpeg': { label: 'Imagem JPEG', mimeType: 'image/jpeg', isBinary: true },
   '.webp': { label: 'Imagem WebP', mimeType: 'image/webp', isBinary: true },
+  '.gif': { label: 'Imagem GIF', mimeType: 'image/gif', isBinary: true },
   '.zip': { label: 'Arquivo Compactado ZIP', mimeType: 'application/zip', isBinary: true },
   '.parquet': {
     label: 'Dados Apache Parquet',
@@ -189,6 +197,19 @@ export function SettingsPage() {
   const [newExtBinary, setNewExtBinary] = useState<'text' | 'binary'>('text')
   const [extensionSearch, setExtensionSearch] = useState('')
 
+  // Estado Anexos de Entrada (Retenção, tamanho máximo e extensões permitidas)
+  const [attachmentsSettings, setAttachmentsSettings] = useState<AttachmentSettingsConfig | null>(
+    null,
+  )
+  const [loadingAttachmentsSettings, setLoadingAttachmentsSettings] = useState(true)
+  const [savingAttachmentsSettings, setSavingAttachmentsSettings] = useState(false)
+  const [attMaxSizeDraft, setAttMaxSizeDraft] = useState('25')
+  const [newAttExtInput, setNewAttExtInput] = useState('')
+  const [newAttExtLabel, setNewAttExtLabel] = useState('')
+  const [newAttExtMime, setNewAttExtMime] = useState('text/plain')
+  const [newAttExtBinary, setNewAttExtBinary] = useState<'text' | 'binary'>('text')
+  const [attExtensionSearch, setAttExtensionSearch] = useState('')
+
   // Estado API Keys
   const [keys, setKeys] = useState<ApiKeyItem[]>([])
   const [keysViewMode, setKeysViewMode] = useViewMode('settings_apikeys', 'table')
@@ -243,6 +264,21 @@ export function SettingsPage() {
       ),
     )
   }, [artifactsSettings, extensionSearch])
+
+  const filteredAttachmentExtensions = useMemo(() => {
+    if (!attachmentsSettings) return []
+    return attachmentsSettings.extensions.filter((rule) =>
+      matchesSearchQuery(
+        attExtensionSearch,
+        rule.ext,
+        rule.ext.replace(/^\./, ''),
+        rule.label,
+        rule.mimeType,
+        rule.isBinary ? 'Binário' : 'Texto UTF-8',
+        rule.enabled ? 'Permitida Ativa' : 'Bloqueada Inativa',
+      ),
+    )
+  }, [attachmentsSettings, attExtensionSearch])
 
   const handleSelectColorTheme = async (nextTheme: ColorThemeId) => {
     if (nextTheme === colorTheme) return
@@ -401,10 +437,28 @@ export function SettingsPage() {
     }
   }
 
+  const loadAttachmentsSettings = async () => {
+    setLoadingAttachmentsSettings(true)
+    try {
+      const cfg = await api.getAttachmentsSettings()
+      setAttachmentsSettings(cfg)
+      setAttMaxSizeDraft(String(cfg.maxFileSizeMb))
+    } catch (err) {
+      toastError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao carregar configurações de anexos.',
+      )
+    } finally {
+      setLoadingAttachmentsSettings(false)
+    }
+  }
+
   useEffect(() => {
     loadKeys()
     loadPromptTemplate()
     loadArtifactsSettings()
+    loadAttachmentsSettings()
     if (isAdmin) {
       loadUsers()
     }
@@ -543,6 +597,153 @@ export function SettingsPage() {
       toastError(err instanceof Error ? err.message : 'Erro ao restaurar padrões.')
     } finally {
       setSavingArtifactsSettings(false)
+    }
+  }
+
+  const handleNewAttExtChange = (raw: string) => {
+    setNewAttExtInput(raw)
+    const clean = raw.trim().toLowerCase()
+    if (!clean) return
+    const normalized = clean.startsWith('.') ? clean : `.${clean}`
+    const hint = CLIENT_EXTENSION_HINTS[normalized]
+    if (hint) {
+      setNewAttExtLabel(hint.label)
+      setNewAttExtMime(hint.mimeType)
+      setNewAttExtBinary(hint.isBinary ? 'binary' : 'text')
+    } else if (!newAttExtLabel) {
+      setNewAttExtMime('text/plain')
+    }
+  }
+
+  const handleTogglePersistExecutionAttachments = async (nextPersist: boolean) => {
+    if (!attachmentsSettings || !isAdmin) return
+    setSavingAttachmentsSettings(true)
+    try {
+      const updated = await api.updateAttachmentsSettings({
+        persistExecutionAttachments: nextPersist,
+      })
+      setAttachmentsSettings(updated)
+      toastSuccess(
+        nextPersist
+          ? 'Persistência de anexos de Execuções e Playground ativada.'
+          : 'Modo efêmero ativado: anexos avulsos serão removidos do disco após o término de cada execução.',
+      )
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar política de retenção.')
+    } finally {
+      setSavingAttachmentsSettings(false)
+    }
+  }
+
+  const handleToggleAttachmentExtension = async (targetExt: string, nextEnabled: boolean) => {
+    if (!attachmentsSettings || !isAdmin) return
+    setSavingAttachmentsSettings(true)
+    const nextList = attachmentsSettings.extensions.map((item) =>
+      item.ext === targetExt ? { ...item, enabled: nextEnabled } : item,
+    )
+    try {
+      const updated = await api.updateAttachmentsSettings({
+        extensions: serializeExtensionsPayload(nextList),
+      })
+      setAttachmentsSettings(updated)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar extensão de anexo.')
+    } finally {
+      setSavingAttachmentsSettings(false)
+    }
+  }
+
+  const handleAddAttachmentExtension = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!attachmentsSettings || !isAdmin) return
+    const raw = newAttExtInput.trim().toLowerCase()
+    if (!raw) return
+    const normalized = raw.startsWith('.') ? raw : `.${raw}`
+    if (attachmentsSettings.extensions.some((item) => item.ext === normalized)) {
+      toastError(`A extensão "${normalized}" já está cadastrada na lista de anexos.`)
+      return
+    }
+
+    setSavingAttachmentsSettings(true)
+    const fallbackUpper = normalized.replace(/^\./, '').toUpperCase()
+    const newRule: ArtifactExtensionRule = {
+      ext: normalized,
+      label: newAttExtLabel.trim() || `Arquivo ${fallbackUpper}`,
+      mimeType:
+        newAttExtMime.trim() ||
+        (newAttExtBinary === 'binary' ? 'application/octet-stream' : 'text/plain'),
+      isBinary: newAttExtBinary === 'binary',
+      enabled: true,
+    }
+
+    try {
+      const updated = await api.updateAttachmentsSettings({
+        extensions: serializeExtensionsPayload([...attachmentsSettings.extensions, newRule]),
+      })
+      setAttachmentsSettings(updated)
+      setNewAttExtInput('')
+      setNewAttExtLabel('')
+      setNewAttExtMime('text/plain')
+      setNewAttExtBinary('text')
+      toastSuccess(`Extensão de anexo "${normalized}" adicionada e habilitada.`)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao adicionar extensão de anexo.')
+    } finally {
+      setSavingAttachmentsSettings(false)
+    }
+  }
+
+  const handleRemoveAttachmentExtension = async (targetExt: string) => {
+    if (!attachmentsSettings || !isAdmin) return
+    setSavingAttachmentsSettings(true)
+    try {
+      const updated = await api.updateAttachmentsSettings({
+        extensions: serializeExtensionsPayload(
+          attachmentsSettings.extensions.filter((item) => item.ext !== targetExt),
+        ),
+      })
+      setAttachmentsSettings(updated)
+      toastSuccess(`Extensão "${targetExt}" removida da lista de anexos.`)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao remover extensão de anexo.')
+    } finally {
+      setSavingAttachmentsSettings(false)
+    }
+  }
+
+  const handleSaveMaxAttachmentSize = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!isAdmin) return
+    const parsed = parseInt(attMaxSizeDraft, 10)
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 200) {
+      toastError('Informe um limite entre 1 MB e 200 MB.')
+      return
+    }
+    setSavingAttachmentsSettings(true)
+    try {
+      const updated = await api.updateAttachmentsSettings({ maxFileSizeMb: parsed })
+      setAttachmentsSettings(updated)
+      setAttMaxSizeDraft(String(updated.maxFileSizeMb))
+      toastSuccess(`Limite máximo de anexo atualizado para ${updated.maxFileSizeMb} MB.`)
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao salvar limite de tamanho.')
+    } finally {
+      setSavingAttachmentsSettings(false)
+    }
+  }
+
+  const handleResetAttachmentsSettings = async () => {
+    if (!isAdmin) return
+    setSavingAttachmentsSettings(true)
+    try {
+      const updated = await api.updateAttachmentsSettings({ resetToDefault: true })
+      setAttachmentsSettings(updated)
+      setAttMaxSizeDraft(String(updated.maxFileSizeMb))
+      toastSuccess('Configurações de anexos restauradas para o padrão do sistema.')
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao restaurar padrões de anexos.')
+    } finally {
+      setSavingAttachmentsSettings(false)
     }
   }
 
@@ -710,6 +911,10 @@ export function SettingsPage() {
           <TabsTrigger value="artifacts" className="gap-2">
             <FileText className="size-4 text-indigo-600 dark:text-indigo-400" />
             Artefatos
+          </TabsTrigger>
+          <TabsTrigger value="attachments" className="gap-2">
+            <Paperclip className="size-4 text-cyan-600 dark:text-cyan-400" />
+            Anexos
           </TabsTrigger>
           <TabsTrigger value="branding" className="gap-2">
             <Palette className="size-4 text-pink-600 dark:text-pink-400" />
@@ -2266,6 +2471,343 @@ export function SettingsPage() {
                                       <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
                                       <AlertDialogAction
                                         onClick={() => handleRemoveExtension(rule.ext)}
+                                      >
+                                        Remover
+                                      </AlertDialogAction>
+                                    </AlertDialogFooter>
+                                  </AlertDialogContent>
+                                </AlertDialog>
+                              </TableCell>
+                            )}
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="attachments" className="space-y-4">
+          {loadingAttachmentsSettings || !attachmentsSettings ? (
+            <Card>
+              <CardContent className="py-8">
+                <LoadingState compact />
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <Card>
+                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-base">
+                      Armazenamento, Retenção e Limite de Anexos
+                    </CardTitle>
+                    <CardDescription>
+                      Controle o limite de tamanho e a retenção em disco dos arquivos enviados como
+                      insumos de entrada em Automações, Execuções manuais e Playground.
+                    </CardDescription>
+                  </div>
+                  {isAdmin && attachmentsSettings.isCustom && (
+                    <AlertDialog>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={savingAttachmentsSettings}
+                          >
+                            <RotateCcw className="mr-1.5 size-3.5" />
+                            Restaurar padrões
+                          </Button>
+                        }
+                      />
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>
+                            Restaurar padrões de anexos?
+                          </AlertDialogTitle>
+                          <AlertDialogDescription>
+                            As extensões personalizadas, ajustes de retenção e limite máximo de
+                            anexos retornarão à configuração original do sistema.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                          <AlertDialogAction onClick={handleResetAttachmentsSettings}>
+                            Restaurar padrões
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <div className="flex items-start justify-between gap-4 rounded-lg border bg-muted/20 p-4">
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor="persist-exec-attachments"
+                        className="text-sm font-medium leading-none"
+                      >
+                        Persistir anexos de Execuções avulsas e Playground no container
+                      </Label>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        Quando ativada (padrão), todos os anexos ficam salvos no volume do container
+                        para consulta e download posterior no histórico. Ao desativar para
+                        economizar espaço em disco, os anexos avulsos continuam acessíveis ao agente
+                        durante a execução, mas o arquivo físico é apagado automaticamente ao
+                        encerrar (anexos fixos cadastrados em Automações permanecem salvos para Cron
+                        e Webhooks).
+                      </p>
+                    </div>
+                    <Switch
+                      id="persist-exec-attachments"
+                      checked={attachmentsSettings.persistExecutionAttachments}
+                      disabled={!isAdmin || savingAttachmentsSettings}
+                      onCheckedChange={handleTogglePersistExecutionAttachments}
+                    />
+                  </div>
+
+                  <form
+                    onSubmit={handleSaveMaxAttachmentSize}
+                    className="flex flex-wrap items-end gap-3"
+                  >
+                    <div className="w-full space-y-1.5 sm:w-72">
+                      <Label htmlFor="attachments-max-mb" className="whitespace-nowrap">
+                        Tamanho máximo por anexo (MB)
+                      </Label>
+                      <Input
+                        id="attachments-max-mb"
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={attMaxSizeDraft}
+                        onChange={(e) => setAttMaxSizeDraft(e.target.value)}
+                        disabled={!isAdmin || savingAttachmentsSettings}
+                        required
+                      />
+                    </div>
+                    {isAdmin && (
+                      <Button type="submit" size="sm" disabled={savingAttachmentsSettings}>
+                        <Save className="mr-1.5 size-3.5" />
+                        Salvar limite
+                      </Button>
+                    )}
+                  </form>
+                </CardContent>
+              </Card>
+
+              {isAdmin && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Adicionar Nova Extensão de Anexo</CardTitle>
+                    <CardDescription>
+                      Cadastre novos formatos de arquivo aceitos para upload como anexos de entrada.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <form
+                      onSubmit={handleAddAttachmentExtension}
+                      className="grid gap-3 sm:grid-cols-12 sm:items-end"
+                    >
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="new-att-ext-code">Extensão</Label>
+                        <Input
+                          id="new-att-ext-code"
+                          placeholder=".pdf ou .docx"
+                          value={newAttExtInput}
+                          onChange={(e) => handleNewAttExtChange(e.target.value)}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          className="font-mono text-xs"
+                          required
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-4">
+                        <Label htmlFor="new-att-ext-label">Descrição</Label>
+                        <Input
+                          id="new-att-ext-label"
+                          placeholder="Ex: Documento Word (DOCX)"
+                          value={newAttExtLabel}
+                          onChange={(e) => setNewAttExtLabel(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-3">
+                        <Label htmlFor="new-att-ext-mime">MIME Type</Label>
+                        <Input
+                          id="new-att-ext-mime"
+                          placeholder="application/pdf"
+                          value={newAttExtMime}
+                          onChange={(e) => setNewAttExtMime(e.target.value)}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          className="font-mono text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-3">
+                        <Label htmlFor="new-att-ext-mode">Modo do arquivo</Label>
+                        <Select
+                          value={newAttExtBinary}
+                          onValueChange={(val) => {
+                            if (val === 'text' || val === 'binary') {
+                              setNewAttExtBinary(val)
+                              if (val === 'binary' && newAttExtMime === 'text/plain') {
+                                setNewAttExtMime('application/octet-stream')
+                              }
+                            }
+                          }}
+                        >
+                          <SelectTrigger id="new-att-ext-mode" className="w-full">
+                            <SelectValue>
+                              {newAttExtBinary === 'binary'
+                                ? 'Binário (PDF, XLSX, DOCX, PNG...)'
+                                : 'Texto UTF-8 (MD, CSV, JSON...)'}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="text">
+                              Texto UTF-8 (leitura textual direta)
+                            </SelectItem>
+                            <SelectItem value="binary">
+                              Binário (multimodal / extração estruturada)
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="flex justify-end sm:col-span-12">
+                        <Button type="submit" size="sm" disabled={savingAttachmentsSettings}>
+                          <Plus className="mr-1.5 size-4" />
+                          Adicionar extensão
+                        </Button>
+                      </div>
+                    </form>
+                  </CardContent>
+                </Card>
+              )}
+
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-base">
+                        Extensões Permitidas para Anexos de Entrada
+                      </CardTitle>
+                      <CardDescription>
+                        Apenas arquivos com as extensões ativas abaixo podem ser enviados nas
+                        Automações, Execuções e Playground.
+                      </CardDescription>
+                    </div>
+                    <Badge variant="secondary">
+                      {attachmentsSettings.extensions.filter((e) => e.enabled).length} de{' '}
+                      {attachmentsSettings.extensions.length} ativas
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <DataListToolbar
+                    searchValue={attExtensionSearch}
+                    onSearchChange={setAttExtensionSearch}
+                    searchPlaceholder="Buscar extensão, descrição ou MIME (ex: pdf, xlsx, png)..."
+                    searchAriaLabel="Buscar extensão de anexo"
+                  />
+
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Extensão</TableHead>
+                        <TableHead>Descrição</TableHead>
+                        <TableHead>Tipo / MIME</TableHead>
+                        <TableHead>Permitida</TableHead>
+                        {isAdmin && <TableHead className="text-right">Ações</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredAttachmentExtensions.length === 0 ? (
+                        <TableRow>
+                          <TableCell
+                            colSpan={isAdmin ? 5 : 4}
+                            className="py-8 text-center text-sm text-muted-foreground"
+                          >
+                            Nenhuma extensão encontrada para &ldquo;{attExtensionSearch.trim()}&rdquo;.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        filteredAttachmentExtensions.map((rule) => (
+                          <TableRow key={rule.ext}>
+                            <TableCell className="font-mono text-xs font-semibold">
+                              <Badge
+                                variant={rule.enabled ? 'default' : 'outline'}
+                                className="font-mono"
+                              >
+                                {rule.ext}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-sm font-medium">{rule.label}</TableCell>
+                            <TableCell className="text-xs text-muted-foreground">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge variant="secondary" className="text-[10px]">
+                                  {rule.isBinary ? 'Binário' : 'Texto UTF-8'}
+                                </Badge>
+                                <span className="font-mono">{rule.mimeType}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <Switch
+                                  checked={rule.enabled}
+                                  disabled={!isAdmin || savingAttachmentsSettings}
+                                  onCheckedChange={(checked) =>
+                                    handleToggleAttachmentExtension(rule.ext, checked)
+                                  }
+                                  aria-label={`Permitir upload de anexos ${rule.ext}`}
+                                />
+                                <span className="text-xs text-muted-foreground">
+                                  {rule.enabled ? 'Permitida' : 'Bloqueada'}
+                                </span>
+                              </div>
+                            </TableCell>
+                            {isAdmin && (
+                              <TableCell className="text-right">
+                                <AlertDialog>
+                                  <AlertDialogTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        disabled={savingAttachmentsSettings}
+                                        className="text-destructive hover:text-destructive"
+                                        title={`Remover extensão ${rule.ext}`}
+                                        aria-label={`Remover extensão ${rule.ext}`}
+                                      >
+                                        <Trash2 className="size-4" />
+                                      </Button>
+                                    }
+                                  />
+                                  <AlertDialogContent>
+                                    <AlertDialogHeader>
+                                      <AlertDialogTitle>
+                                        Remover extensão {rule.ext}?
+                                      </AlertDialogTitle>
+                                      <AlertDialogDescription>
+                                        A extensão <strong>{rule.ext}</strong> ({rule.label}) será
+                                        removida da lista e deixará de ser aceita no upload de
+                                        anexos.
+                                      </AlertDialogDescription>
+                                    </AlertDialogHeader>
+                                    <AlertDialogFooter>
+                                      <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                      <AlertDialogAction
+                                        onClick={() => handleRemoveAttachmentExtension(rule.ext)}
                                       >
                                         Remover
                                       </AlertDialogAction>

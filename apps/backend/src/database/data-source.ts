@@ -3,7 +3,9 @@ import {
   AiProvider,
   ApiKey,
   AppSetting,
+  Attachment,
   Automation,
+  AutomationAttachment,
   AutomationChannel,
   AutomationCredential,
   AutomationRepository,
@@ -11,6 +13,7 @@ import {
   Credential,
   Execution,
   ExecutionArtifact,
+  ExecutionAttachment,
   ExecutionDelivery,
   GitProvider,
   NotificationChannel,
@@ -32,6 +35,9 @@ export const ALL_ENTITIES = [
   Execution,
   ExecutionArtifact,
   ExecutionDelivery,
+  Attachment,
+  AutomationAttachment,
+  ExecutionAttachment,
   AppSetting,
 ];
 

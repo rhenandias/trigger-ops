@@ -11,7 +11,18 @@ import {
   normalizeExtension,
 } from '../artifacts/artifact-formats.util';
 import {
+  ATTACHMENTS_CONFIG_SETTING_KEY,
+  AttachmentExtensionRule,
+  AttachmentSettingsConfig,
+  DEFAULT_ATTACHMENT_EXTENSIONS,
+  DEFAULT_MAX_ATTACHMENT_SIZE_MB,
+  DEFAULT_PERSIST_EXECUTION_ATTACHMENTS,
+  inferAttachmentExtensionDefaults,
+} from '../attachments/attachment-formats.util';
+import {
   AppSetting,
+  Attachment,
+  AttachmentScope,
   CodeRepository,
   CodeRepositoryStatus,
   Credential,
@@ -24,6 +35,7 @@ import {
   DEFAULT_PROMPT_ENVELOPE,
   PROMPT_ENVELOPE_SETTING_KEY,
   PROMPT_TEMPLATE_VARIABLES,
+  PromptAttachmentContext,
   PromptRepositoryContext,
 } from './prompt-composer.util';
 
@@ -88,6 +100,8 @@ export class SettingsService {
     private readonly channelsRepo: Repository<NotificationChannel>,
     @InjectRepository(CodeRepository)
     private readonly codeReposRepo: Repository<CodeRepository>,
+    @InjectRepository(Attachment)
+    private readonly attachmentsRepo: Repository<Attachment>,
   ) {}
 
   async getPromptTemplateConfig() {
@@ -395,10 +409,167 @@ export class SettingsService {
     return this.getArtifactsConfig();
   }
 
+  async getAttachmentsConfig(): Promise<AttachmentSettingsConfig> {
+    const record = await this.settingsRepo.findOne({
+      where: { key: ATTACHMENTS_CONFIG_SETTING_KEY },
+    });
+
+    if (!record?.value) {
+      return {
+        maxFileSizeMb: DEFAULT_MAX_ATTACHMENT_SIZE_MB,
+        persistExecutionAttachments: DEFAULT_PERSIST_EXECUTION_ATTACHMENTS,
+        extensions: DEFAULT_ATTACHMENT_EXTENSIONS.map((item) => ({ ...item })),
+        isCustom: false,
+        updatedAt: null,
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(record.value) as {
+        maxFileSizeMb?: number;
+        persistExecutionAttachments?: boolean;
+        extensions?: AttachmentExtensionRule[];
+      };
+      const maxFileSizeMb =
+        typeof parsed.maxFileSizeMb === 'number' &&
+        Number.isFinite(parsed.maxFileSizeMb) &&
+        parsed.maxFileSizeMb >= 1 &&
+        parsed.maxFileSizeMb <= 200
+          ? Math.round(parsed.maxFileSizeMb)
+          : DEFAULT_MAX_ATTACHMENT_SIZE_MB;
+
+      const persistExecutionAttachments =
+        typeof parsed.persistExecutionAttachments === 'boolean'
+          ? parsed.persistExecutionAttachments
+          : DEFAULT_PERSIST_EXECUTION_ATTACHMENTS;
+
+      const extensions = Array.isArray(parsed.extensions)
+        ? parsed.extensions
+            .map((item) => {
+              const ext = normalizeExtension(String(item.ext || ''));
+              if (!/^\.[a-z0-9][a-z0-9._-]{0,19}$/.test(ext)) return null;
+              const inferred = inferAttachmentExtensionDefaults(ext);
+              const isDefault = DEFAULT_ATTACHMENT_EXTENSIONS.some((d) => d.ext === ext);
+              return {
+                ext,
+                label: String(item.label || inferred.label).trim().slice(0, 80) || inferred.label,
+                mimeType:
+                  String(item.mimeType || inferred.mimeType).trim().slice(0, 120) ||
+                  inferred.mimeType,
+                isBinary:
+                  typeof item.isBinary === 'boolean' ? item.isBinary : inferred.isBinary,
+                enabled: Boolean(item.enabled),
+                isDefault,
+              } as AttachmentExtensionRule;
+            })
+            .filter((x): x is AttachmentExtensionRule => Boolean(x))
+        : DEFAULT_ATTACHMENT_EXTENSIONS.map((item) => ({ ...item }));
+
+      return {
+        maxFileSizeMb,
+        persistExecutionAttachments,
+        extensions,
+        isCustom: true,
+        updatedAt: record.updatedAt ?? null,
+      };
+    } catch {
+      return {
+        maxFileSizeMb: DEFAULT_MAX_ATTACHMENT_SIZE_MB,
+        persistExecutionAttachments: DEFAULT_PERSIST_EXECUTION_ATTACHMENTS,
+        extensions: DEFAULT_ATTACHMENT_EXTENSIONS.map((item) => ({ ...item })),
+        isCustom: false,
+        updatedAt: null,
+      };
+    }
+  }
+
+  async updateAttachmentsConfig(input: {
+    maxFileSizeMb?: number;
+    persistExecutionAttachments?: boolean;
+    extensions?: Array<{
+      ext: string;
+      label?: string;
+      mimeType?: string;
+      isBinary?: boolean;
+      enabled: boolean;
+    }>;
+    resetToDefault?: boolean;
+  }): Promise<AttachmentSettingsConfig> {
+    if (input.resetToDefault) {
+      await this.settingsRepo.delete({ key: ATTACHMENTS_CONFIG_SETTING_KEY });
+      return this.getAttachmentsConfig();
+    }
+
+    const current = await this.getAttachmentsConfig();
+    let nextMaxSize = current.maxFileSizeMb;
+    if (input.maxFileSizeMb !== undefined) {
+      if (
+        !Number.isFinite(input.maxFileSizeMb) ||
+        input.maxFileSizeMb < 1 ||
+        input.maxFileSizeMb > 200
+      ) {
+        throw new BadRequestException(
+          'O tamanho máximo por anexo deve estar entre 1 MB e 200 MB.',
+        );
+      }
+      nextMaxSize = Math.round(input.maxFileSizeMb);
+    }
+
+    const nextPersistExecutionAttachments =
+      input.persistExecutionAttachments !== undefined
+        ? Boolean(input.persistExecutionAttachments)
+        : current.persistExecutionAttachments;
+
+    let nextExtensions = current.extensions;
+    if (input.extensions !== undefined) {
+      const seen = new Set<string>();
+      const validated: AttachmentExtensionRule[] = [];
+
+      for (const raw of input.extensions) {
+        const ext = normalizeExtension(String(raw.ext || ''));
+        if (!/^\.[a-z0-9][a-z0-9._-]{0,19}$/.test(ext)) {
+          throw new BadRequestException(
+            `Extensão inválida: "${raw.ext}". Use letras/números iniciando com ponto (ex.: .pdf, .xlsx).`,
+          );
+        }
+        if (seen.has(ext)) {
+          throw new BadRequestException(`A extensão "${ext}" foi informada em duplicidade.`);
+        }
+        seen.add(ext);
+
+        const inferred = inferAttachmentExtensionDefaults(ext);
+        const isDefault = DEFAULT_ATTACHMENT_EXTENSIONS.some((d) => d.ext === ext);
+        validated.push({
+          ext,
+          label: String(raw.label || inferred.label).trim().slice(0, 80) || inferred.label,
+          mimeType:
+            String(raw.mimeType || inferred.mimeType).trim().slice(0, 120) || inferred.mimeType,
+          isBinary: typeof raw.isBinary === 'boolean' ? raw.isBinary : inferred.isBinary,
+          enabled: Boolean(raw.enabled),
+          isDefault,
+        });
+      }
+
+      nextExtensions = validated;
+    }
+
+    const entity = this.settingsRepo.create({
+      key: ATTACHMENTS_CONFIG_SETTING_KEY,
+      value: JSON.stringify({
+        maxFileSizeMb: nextMaxSize,
+        persistExecutionAttachments: nextPersistExecutionAttachments,
+        extensions: nextExtensions,
+      }),
+    });
+    await this.settingsRepo.save(entity);
+    return this.getAttachmentsConfig();
+  }
+
   async previewPrompt(input: {
     promptTemplate?: string;
     credentialIds?: string[];
     channelIds?: string[];
+    attachmentIds?: string[];
     repositoryAccessMode?: RepositoryAccessMode;
     defaultRepositoryPermission?: RepositoryPermission;
     repositoryBindings?: Array<{ repositoryId: string; permission?: RepositoryPermission }>;
@@ -448,6 +619,25 @@ export class SettingsService {
       }
     }
 
+    const attIds = Array.from(new Set((input.attachmentIds ?? []).filter(Boolean)));
+    const foundAttachments =
+      attIds.length > 0 ? await this.attachmentsRepo.find({ where: { id: In(attIds) } }) : [];
+    const previewAttachments: PromptAttachmentContext[] = foundAttachments.map((att) => {
+      const isOffice = att.extension === '.xlsx' || att.extension === '.docx';
+      return {
+        filename: att.filename,
+        runtimePath: `$TRG_ATTACHMENTS_DIR/${att.filename}`,
+        extractedTextPath: isOffice
+          ? `$TRG_ATTACHMENTS_DIR/.extracted/${att.filename}.md`
+          : null,
+        mimeType: att.mimeType,
+        extension: att.extension,
+        sizeBytes: att.sizeBytes,
+        isBinary: Boolean(att.isBinary),
+        origin: att.scope === AttachmentScope.AUTOMATION ? 'AUTOMATION' : 'ADHOC',
+      };
+    });
+
     const config = await this.getPromptTemplateConfig();
     const artifactsCfg = input.artifactsEnabled ? await this.getArtifactsConfig() : null;
     const envelope = input.envelopeOverride?.trim() || config.template;
@@ -460,6 +650,7 @@ export class SettingsService {
       credentials: creds,
       channels,
       repositories,
+      attachments: previewAttachments,
       artifactsEnabled: Boolean(input.artifactsEnabled),
       artifactsPublicByDefault: Boolean(input.artifactsEnabled && input.artifactsPublicByDefault),
       artifactExtensions: artifactsCfg?.extensions,
@@ -473,6 +664,7 @@ export class SettingsService {
       credentialCount: creds.length,
       channelCount: channels.length,
       repositoryCount: repositories.length,
+      attachmentCount: previewAttachments.length,
     };
   }
 }

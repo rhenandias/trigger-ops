@@ -77,6 +77,12 @@ export class AutomationsController {
     @CurrentUser() user: AuthenticatedPrincipal,
   ) {
     const triggerType = user.authType === 'api_key' ? TriggerType.API : TriggerType.MANUAL;
-    return this.automationsService.runManual(idOrSlug, dto.args ?? {}, user.email, triggerType);
+    return this.automationsService.runManual(
+      idOrSlug,
+      dto.args ?? {},
+      user.email,
+      triggerType,
+      dto.attachmentIds,
+    );
   }
 }

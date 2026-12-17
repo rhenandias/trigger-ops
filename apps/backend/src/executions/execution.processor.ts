@@ -10,10 +10,12 @@ import * as path from 'path';
 import { In, Repository } from 'typeorm';
 import { AiProvidersService } from '../ai-providers/ai-providers.service';
 import { ArtifactsService } from '../artifacts/artifacts.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { ChannelsService } from '../channels/channels.service';
 import { CredentialsService } from '../credentials/credentials.service';
 import {
   AiProvider,
+  Attachment,
   Automation,
   ChannelDispatchCondition,
   CodeRepository,
@@ -57,6 +59,7 @@ interface ResolvedExecutionTarget {
   repositoryAccessMode: RepositoryAccessMode;
   defaultRepositoryPermission: RepositoryPermission;
   repositories: Array<{ repository: CodeRepository; permission: RepositoryPermission }>;
+  attachments: Attachment[];
   artifactsEnabled: boolean;
   artifactsPublicByDefault: boolean;
 }
@@ -84,6 +87,7 @@ export class ExecutionProcessor extends WorkerHost {
     private readonly channelsService: ChannelsService,
     private readonly aiProvidersService: AiProvidersService,
     private readonly artifactsService: ArtifactsService,
+    private readonly attachmentsService: AttachmentsService,
     private readonly settingsService: SettingsService,
     private readonly configService: ConfigService,
   ) {
@@ -232,10 +236,25 @@ export class ExecutionProcessor extends WorkerHost {
         );
       }
 
+      // Provisiona anexos de entrada (fixos da Automação + avulsos da Execução/Playground) em $TRG_ATTACHMENTS_DIR
+      const preparedAttachments = await this.attachmentsService.prepareRuntimeForExecution({
+        executionId,
+        runDir,
+        automationAttachments: automation.attachments,
+        onLogLine: emitLine,
+      });
+
+      if (preparedAttachments.attachments.length > 0) {
+        emitLine(
+          `[trigger-ops] ${preparedAttachments.attachments.length} anexo(s) de entrada disponibilizado(s) em $TRG_ATTACHMENTS_DIR.`,
+        );
+      }
+
       // Variáveis de ambiente com parâmetros da automação
       const runtimeEnv: Record<string, string> = {
         ...prepared.env,
         ...preparedRepos.env,
+        ...preparedAttachments.env,
         TRG_EXECUTION_ID: executionId,
         TRG_AUTOMATION_SLUG: automation.slug,
         TRG_RUN_DIR: runDir,
@@ -334,6 +353,7 @@ export class ExecutionProcessor extends WorkerHost {
           credentials: resolvedCreds,
           channels: linkedChannels,
           repositories: resolvedRepos,
+          attachments: preparedAttachments.attachments,
           webhookPayload,
           artifactsEnabled: Boolean(automation.artifactsEnabled),
           artifactsPublicByDefault: Boolean(
@@ -362,6 +382,7 @@ export class ExecutionProcessor extends WorkerHost {
           timeoutSec: automation.timeoutSec,
           settings: { ...automation.aiProvider.settings, ...automation.aiOptions },
           config: providerConfig,
+          attachments: preparedAttachments.attachments,
           abortSignal: abortController.signal,
           onLogLine: emitLine,
           onSpawn: (child) => {
@@ -468,6 +489,22 @@ export class ExecutionProcessor extends WorkerHost {
         );
       }
 
+      // Política de economia de espaço (Opção A): limpa arquivos físicos de anexos avulsos caso configurada em modo efêmero
+      try {
+        const prevLogLen = logLines.length;
+        await this.attachmentsService.purgeEphemeralForExecution(executionId, emitLine);
+        if (logLines.length !== prevLogLen) {
+          exec.rawLogs = logLines.join('\n');
+          await this.executionsRepo.save(exec);
+        }
+      } catch (purgeErr) {
+        this.logger.warn(
+          `Falha ao aplicar política efêmera de anexos na execução ${executionId}: ${
+            purgeErr instanceof Error ? purgeErr.message : String(purgeErr)
+          }`,
+        );
+      }
+
       await this.redisPub
         .publish(
           EXEC_LOG_CHANNEL(executionId),
@@ -502,6 +539,8 @@ export class ExecutionProcessor extends WorkerHost {
           'channels.channel',
           'repositories',
           'repositories.repository',
+          'attachments',
+          'attachments.attachment',
         ],
       });
       if (!automation) return null;
@@ -538,6 +577,9 @@ export class ExecutionProcessor extends WorkerHost {
             repository: b.repository,
             permission: b.permission ?? RepositoryPermission.READ_ONLY,
           })),
+        attachments: (automation.attachments ?? [])
+          .map((b) => b.attachment)
+          .filter((att): att is Attachment => Boolean(att)),
         artifactsEnabled: Boolean(automation.artifactsEnabled),
         artifactsPublicByDefault: Boolean(
           automation.artifactsEnabled && automation.artifactsPublicByDefault,
@@ -610,6 +652,7 @@ export class ExecutionProcessor extends WorkerHost {
       defaultRepositoryPermission:
         cfg.defaultRepositoryPermission ?? RepositoryPermission.READ_ONLY,
       repositories: resolvedRepoBindings,
+      attachments: [],
       artifactsEnabled: Boolean(cfg.artifactsEnabled),
       artifactsPublicByDefault: Boolean(cfg.artifactsEnabled && cfg.artifactsPublicByDefault),
     };

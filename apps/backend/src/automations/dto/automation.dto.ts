@@ -200,6 +200,15 @@ export class CreateAutomationDto {
   @IsOptional()
   @IsBoolean()
   artifactsPublicByDefault?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'IDs dos anexos persistentes vinculados à automação (disponíveis em Manual, Cron e Webhook)',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  attachmentIds?: string[];
 }
 
 export class UpdateAutomationDto {
@@ -366,6 +375,15 @@ export class UpdateAutomationDto {
   @IsOptional()
   @IsBoolean()
   artifactsPublicByDefault?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'IDs dos anexos persistentes vinculados à automação',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  attachmentIds?: string[];
 }
 
 export class RunAutomationDto {
@@ -373,4 +391,13 @@ export class RunAutomationDto {
   @IsOptional()
   @IsObject()
   args?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'IDs de anexos avulsos enviados especificamente para esta execução manual/API',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  attachmentIds?: string[];
 }

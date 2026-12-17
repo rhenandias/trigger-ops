@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiProvidersModule } from './ai-providers/ai-providers.module';
 import { ArtifactsModule } from './artifacts/artifacts.module';
+import { AttachmentsModule } from './attachments/attachments.module';
 import { ChannelsModule } from './channels/channels.module';
 import { CredentialsModule } from './credentials/credentials.module';
 import { CryptoModule } from './crypto/crypto.module';
@@ -63,6 +64,7 @@ import { SettingsModule } from './settings/settings.module';
     ChannelsModule,
     AiProvidersModule,
     ArtifactsModule,
+    AttachmentsModule,
     RepositoriesModule,
     SettingsModule,
   ],

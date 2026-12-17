@@ -1,7 +1,8 @@
-import { FolderGit2, GripVertical, KeyRound, MessageSquare, Terminal } from 'lucide-react'
+import { FolderGit2, GripVertical, KeyRound, MessageSquare, Paperclip, Terminal } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type {
+  AttachmentItem,
   CodeRepositoryItem,
   CredentialItem,
   ExecutionMode,
@@ -20,9 +21,11 @@ interface PromptContextPanelProps {
   linkedCredentials: CredentialItem[]
   linkedChannels: NotificationChannelItem[]
   linkedRepositories: LinkedRepositoryResource[]
+  linkedAttachments?: AttachmentItem[]
   repositoryAccessMode: RepositoryAccessMode
   onInsertToken: (token: string) => void
   onGoToResources: () => void
+  onGoToAttachments?: () => void
   disabled?: boolean
 }
 
@@ -57,6 +60,8 @@ const BASH_SYSTEM_VARS = [
   { label: 'Services Postgres', token: '"$PGSERVICEFILE"', hint: 'Arquivo pg_service.conf efêmero' },
   { label: 'Bancos Postgres (JSON)', token: '"$TRG_PG_DATABASES_JSON"', hint: 'Lista JSON de bancos PostgreSQL' },
   { label: 'Repositórios (JSON)', token: '"$TRG_REPOS_JSON"', hint: 'Lista JSON de repositórios vinculados' },
+  { label: 'Diretório de anexos', token: '"$TRG_ATTACHMENTS_DIR"', hint: 'Pasta com os anexos de entrada' },
+  { label: 'Anexos (JSON)', token: '"$TRG_ATTACHMENTS_JSON"', hint: 'Catálogo JSON dos anexos de entrada' },
   { label: 'Diretório da execução', token: '"$TRG_RUN_DIR"', hint: 'Workspace temporário isolado' },
   { label: 'Suprimir notificações', token: '"$TRG_SKIP_NOTIFY_FILE"', hint: 'Crie este arquivo para não notificar canais' },
   { label: 'Slug da Automação', token: '"$TRG_AUTOMATION_SLUG"', hint: 'Identificador desta automação' },
@@ -67,9 +72,11 @@ export function PromptContextPanel({
   linkedCredentials,
   linkedChannels,
   linkedRepositories,
+  linkedAttachments = [],
   repositoryAccessMode,
   onInsertToken,
   onGoToResources,
+  onGoToAttachments,
   disabled = false,
 }: PromptContextPanelProps) {
   const handleDragStart = (e: React.DragEvent, token: string) => {
@@ -209,6 +216,72 @@ export function PromptContextPanel({
                       <code className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
                         {token}
                       </code>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Anexos de entrada vinculados */}
+        <div className="space-y-1.5 border-t pt-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium">
+              <Paperclip className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+              Anexos de entrada
+            </span>
+            <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+              {linkedAttachments.length}
+            </Badge>
+          </div>
+
+          {linkedAttachments.length === 0 ? (
+            <div className="rounded-md border border-dashed bg-background/60 p-2.5 text-center">
+              <p className="text-[11px] text-muted-foreground">
+                Nenhum arquivo anexado.
+              </p>
+              {!disabled && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="mt-1 h-auto p-0 text-xs"
+                  onClick={onGoToAttachments ?? onGoToResources}
+                >
+                  Anexar arquivos →
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {linkedAttachments.map((att) => {
+                const token =
+                  mode === 'SCRIPT_ONLY'
+                    ? `"$TRG_ATTACHMENTS_DIR/${att.filename}"`
+                    : att.filename
+                return (
+                  <button
+                    key={att.id}
+                    type="button"
+                    draggable={!disabled}
+                    disabled={disabled}
+                    onDragStart={(e) => handleDragStart(e, token)}
+                    onClick={() => onInsertToken(token)}
+                    title={`Arraste ou clique para inserir ${token}`}
+                    className="group flex w-full cursor-grab items-start gap-1.5 rounded-md border bg-background px-2 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-accent/50 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 group-hover:text-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate text-xs font-medium">{att.filename}</span>
+                        <Badge variant="outline" className="h-4 shrink-0 px-1 font-mono text-[9px]">
+                          {att.extension}
+                        </Badge>
+                      </div>
+                      <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                        {att.mimeType}
+                      </span>
                     </div>
                   </button>
                 )

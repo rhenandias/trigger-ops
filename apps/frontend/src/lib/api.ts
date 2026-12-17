@@ -292,6 +292,26 @@ export interface AutomationArgSchema {
   options?: { value: string; label: string }[]
 }
 
+export interface AutomationAttachmentSummary {
+  id: string
+  filename: string
+  extension: string
+  mimeType: string
+  isBinary: boolean
+  sizeBytes: number
+  storedInContainer: boolean
+  createdAt: string
+}
+
+export interface AttachmentItem extends AutomationAttachmentSummary {
+  sha256?: string | null
+  scope?: 'AUTOMATION' | 'EXECUTION'
+  origin?: 'AUTOMATION' | 'ADHOC'
+  ephemeralPurged?: boolean
+  ephemeralPurgedAt?: string | null
+  uploadedBy?: string | null
+}
+
 export interface AutomationItem {
   id: string
   slug: string
@@ -330,6 +350,8 @@ export interface AutomationItem {
   repositoryBindings?: AutomationRepositoryBinding[]
   artifactsEnabled?: boolean
   artifactsPublicByDefault?: boolean
+  attachmentIds?: string[]
+  attachments?: AutomationAttachmentSummary[]
   createdAt: string
   updatedAt: string
 }
@@ -351,6 +373,7 @@ export interface PlaygroundConfigPayload {
   repositoryBindings?: AutomationRepositoryBinding[]
   artifactsEnabled?: boolean
   artifactsPublicByDefault?: boolean
+  attachmentIds?: string[]
 }
 
 export interface PlaygroundExecutePayload extends PlaygroundConfigPayload {
@@ -370,6 +393,7 @@ export interface ExecutionSummary {
   exitCode: number | null
   durationMs: number | null
   artifactsCount?: number
+  attachmentsCount?: number
   startedAt: string | null
   finishedAt: string | null
   createdAt: string
@@ -454,6 +478,14 @@ export interface ArtifactSettingsConfig {
   updatedAt: string | null
 }
 
+export interface AttachmentSettingsConfig {
+  maxFileSizeMb: number
+  persistExecutionAttachments: boolean
+  extensions: ArtifactExtensionRule[]
+  isCustom: boolean
+  updatedAt: string | null
+}
+
 export interface PublicExecutionArtifactsResponse {
   automationName: string
   executionStatus: ExecutionStatus
@@ -491,6 +523,7 @@ export interface ExecutionDetail extends ExecutionSummary {
     createdAt: string
     updatedAt: string
   }>
+  attachments?: AttachmentItem[]
   deliveries: Array<{
     id: string
     channelId: string
@@ -741,10 +774,17 @@ export const api = {
     request<AutomationItem>(`/automations/${idOrSlug}/toggle`, { method: 'PATCH' }),
   deleteAutomation: (idOrSlug: string) =>
     request<{ deleted: boolean; id: string }>(`/automations/${idOrSlug}`, { method: 'DELETE' }),
-  runAutomation: (idOrSlug: string, args: Record<string, unknown>) =>
+  runAutomation: (
+    idOrSlug: string,
+    args: Record<string, unknown>,
+    attachmentIds?: string[],
+  ) =>
     request<{ executionId: string; status: ExecutionStatus }>(`/automations/${idOrSlug}/run`, {
       method: 'POST',
-      body: JSON.stringify({ args }),
+      body: JSON.stringify({
+        args,
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
+      }),
     }),
 
   // Notification Channels
@@ -878,6 +918,7 @@ export const api = {
     promptTemplate?: string
     credentialIds?: string[]
     channelIds?: string[]
+    attachmentIds?: string[]
     repositoryAccessMode?: RepositoryAccessMode
     defaultRepositoryPermission?: RepositoryPermission
     repositoryBindings?: AutomationRepositoryBinding[]
@@ -904,6 +945,23 @@ export const api = {
     resetToDefault?: boolean
   }) =>
     request<ArtifactSettingsConfig>('/settings/artifacts', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getAttachmentsSettings: () => request<AttachmentSettingsConfig>('/settings/attachments'),
+  updateAttachmentsSettings: (payload: {
+    maxFileSizeMb?: number
+    persistExecutionAttachments?: boolean
+    extensions?: Array<{
+      ext: string
+      label?: string
+      mimeType?: string
+      isBinary?: boolean
+      enabled: boolean
+    }>
+    resetToDefault?: boolean
+  }) =>
+    request<AttachmentSettingsConfig>('/settings/attachments', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
@@ -1041,4 +1099,52 @@ export const api = {
     }
     return response.json() as Promise<PublicExecutionArtifactsResponse>
   },
+
+  // Attachments (Anexos de entrada)
+  uploadAttachment: async (
+    file: File,
+    scope: 'AUTOMATION' | 'EXECUTION' = 'EXECUTION',
+  ): Promise<AttachmentItem> => {
+    const token = getStoredToken()
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('scope', scope)
+
+    const headers = new Headers()
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`)
+    }
+
+    const response = await fetch('/api/attachments', {
+      method: 'POST',
+      headers,
+      body: formData,
+    })
+
+    if (!response.ok) {
+      let message = `Erro HTTP ${response.status} ao enviar anexo.`
+      try {
+        const data = await response.json()
+        if (data?.message) {
+          message = Array.isArray(data.message) ? data.message.join(', ') : String(data.message)
+        }
+      } catch {
+        // ignora erro de parse
+      }
+      if (response.status === 401) {
+        setStoredToken(null)
+      }
+      throw new Error(message)
+    }
+
+    return response.json() as Promise<AttachmentItem>
+  },
+  getAttachmentDownloadUrl: (id: string) => {
+    const token = getStoredToken() || ''
+    return `/api/attachments/${encodeURIComponent(id)}/download?token=${encodeURIComponent(token)}`
+  },
+  deleteAttachment: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/attachments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 }

@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { CryptoService } from '../crypto/crypto.service';
 import {
   AiProvider,
@@ -17,6 +18,7 @@ import {
   AutomationRepository,
   ChannelDispatchCondition,
   Execution,
+  ExecutionAttachmentOrigin,
   ExecutionMode,
   ExecutionStatus,
   RepositoryAccessMode,
@@ -52,6 +54,7 @@ export class AutomationsService {
     private readonly execQueue: Queue,
     private readonly cryptoService: CryptoService,
     private readonly cronScheduler: CronSchedulerService,
+    private readonly attachmentsService: AttachmentsService,
   ) {}
 
   private serializeAutomation(item: Automation) {
@@ -103,6 +106,21 @@ export class AutomationsService {
       })),
       artifactsEnabled: Boolean(item.artifactsEnabled),
       artifactsPublicByDefault: Boolean(item.artifactsEnabled && item.artifactsPublicByDefault),
+      attachmentIds: (item.attachments ?? [])
+        .filter((a) => Boolean(a.attachment) && Boolean(a.attachmentId))
+        .map((a) => a.attachmentId),
+      attachments: (item.attachments ?? [])
+        .filter((a) => Boolean(a.attachment))
+        .map((a) => ({
+          id: a.attachment.id,
+          filename: a.attachment.filename,
+          extension: a.attachment.extension,
+          mimeType: a.attachment.mimeType,
+          isBinary: Boolean(a.attachment.isBinary),
+          sizeBytes: a.attachment.sizeBytes,
+          storedInContainer: Boolean(a.attachment.storagePath),
+          createdAt: a.attachment.createdAt,
+        })),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };
@@ -112,7 +130,14 @@ export class AutomationsService {
     const where = category ? { category } : {};
     const items = await this.automationsRepo.find({
       where,
-      relations: ['aiProvider', 'credentials', 'channels', 'repositories'],
+      relations: [
+        'aiProvider',
+        'credentials',
+        'channels',
+        'repositories',
+        'attachments',
+        'attachments.attachment',
+      ],
       order: { createdAt: 'DESC' },
     });
     return items.map((a) => this.serializeAutomation(a));
@@ -129,6 +154,8 @@ export class AutomationsService {
         'channels',
         'repositories',
         'repositories.repository',
+        'attachments',
+        'attachments.attachment',
       ],
     });
     if (!item) {
@@ -221,6 +248,7 @@ export class AutomationsService {
     await this.syncCredentials(saved.id, dto.credentialIds, dto.tagFilters);
     await this.syncChannels(saved.id, dto.channelIds);
     await this.syncRepositories(saved.id, dto.repositoryBindings);
+    await this.attachmentsService.syncAutomationAttachments(saved.id, dto.attachmentIds);
     await this.cronScheduler.syncAutomation(saved);
     return this.findOne(saved.id);
   }
@@ -342,6 +370,10 @@ export class AutomationsService {
       await this.syncRepositories(item.id, dto.repositoryBindings);
     }
 
+    if (dto.attachmentIds !== undefined) {
+      await this.attachmentsService.syncAutomationAttachments(item.id, dto.attachmentIds);
+    }
+
     await this.cronScheduler.syncAutomation(saved);
     return this.findOne(item.id);
   }
@@ -375,6 +407,7 @@ export class AutomationsService {
     args: Record<string, unknown>,
     triggeredBy: string,
     triggerType: TriggerType = TriggerType.MANUAL,
+    adhocAttachmentIds?: string[],
   ) {
     const item = await this.findEntityByIdOrSlug(idOrSlug);
     if (!item.isEnabled) {
@@ -392,6 +425,11 @@ export class AutomationsService {
       }
     }
 
+    const validatedAdhoc =
+      adhocAttachmentIds && adhocAttachmentIds.length > 0
+        ? await this.attachmentsService.findByIdsOrFail(adhocAttachmentIds)
+        : [];
+
     const execution = this.executionsRepo.create({
       automationId: item.id,
       triggerType,
@@ -404,6 +442,21 @@ export class AutomationsService {
     });
 
     const saved = await this.executionsRepo.save(execution);
+
+    const fixedAttachments = (item.attachments ?? [])
+      .filter((a) => Boolean(a.attachment) && Boolean(a.attachment.storagePath))
+      .map((a) => ({
+        attachmentId: a.attachmentId,
+        origin: ExecutionAttachmentOrigin.AUTOMATION,
+      }));
+    const adhocBindings = validatedAdhoc.map((att) => ({
+      attachmentId: att.id,
+      origin: ExecutionAttachmentOrigin.ADHOC,
+    }));
+    await this.attachmentsService.bindExecutionAttachments(saved.id, [
+      ...fixedAttachments,
+      ...adhocBindings,
+    ]);
     await this.execQueue.add(
       'run-automation',
       { executionId: saved.id },
