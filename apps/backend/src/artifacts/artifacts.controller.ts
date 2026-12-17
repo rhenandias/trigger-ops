@@ -9,13 +9,51 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Public } from '../auth/public.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../database/entities';
-import { ArtifactsService } from './artifacts.service';
+import { ArtifactDownloadSource, ArtifactsService } from './artifacts.service';
 import { CreateManualArtifactDto, UpdateArtifactVisibilityDto } from './dto/artifact.dto';
+
+function sendArtifactDownload(res: Response, source: ArtifactDownloadSource) {
+  const asciiFallback = source.filename.replace(/[^\x20-\x7E]+/g, '_').replace(/["\\]/g, '_');
+  const utf8Encoded = encodeURIComponent(source.filename);
+  const mimeHeader = source.mimeType.startsWith('text/') ||
+    source.mimeType === 'application/json' ||
+    source.mimeType === 'application/sql' ||
+    source.mimeType === 'application/yaml' ||
+    source.mimeType === 'application/xml' ||
+    source.mimeType === 'application/x-ndjson'
+    ? `${source.mimeType}; charset=utf-8`
+    : source.mimeType;
+
+  res.setHeader('Content-Type', mimeHeader);
+  res.setHeader('Content-Length', String(source.sizeBytes));
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+  );
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  if (source.stream) {
+    source.stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(404).json({ message: 'Erro ao ler arquivo do artefato.' });
+      } else {
+        res.end();
+      }
+    });
+    source.stream.pipe(res);
+    return;
+  }
+
+  res.send(source.buffer ?? Buffer.alloc(0));
+}
 
 @ApiTags('Artefatos')
 @ApiBearerAuth()
@@ -36,12 +74,14 @@ export class ArtifactsController {
   @ApiQuery({ name: 'automationId', required: false })
   @ApiQuery({ name: 'executionId', required: false })
   @ApiQuery({ name: 'isPublic', required: false, enum: ['true', 'false'] })
+  @ApiQuery({ name: 'extension', required: false })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'limit', required: false })
   list(
     @Query('automationId') automationId?: string,
     @Query('executionId') executionId?: string,
     @Query('isPublic') isPublic?: string,
+    @Query('extension') extension?: string,
     @Query('search') search?: string,
     @Query('limit') limit?: string,
   ) {
@@ -49,13 +89,24 @@ export class ArtifactsController {
       automationId: automationId || undefined,
       executionId: executionId || undefined,
       isPublic: isPublic === 'true' ? true : isPublic === 'false' ? false : undefined,
+      extension: extension || undefined,
       search: search || undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
   }
 
+  @Get(':id/download')
+  @ApiOperation({ summary: 'Faz o download direto do arquivo do artefato' })
+  async download(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Res() res: Response,
+  ) {
+    const source = await this.artifactsService.resolveDownloadById(id);
+    sendArtifactDownload(res, source);
+  }
+
   @Get(':id')
-  @ApiOperation({ summary: 'Retorna detalhes e conteúdo Markdown de um artefato' })
+  @ApiOperation({ summary: 'Retorna detalhes e prévia do conteúdo de um artefato' })
   findOne(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.artifactsService.findOne(id);
   }
@@ -72,7 +123,7 @@ export class ArtifactsController {
 
   @Delete(':id')
   @Roles(UserRole.ADMIN, UserRole.OPERATOR)
-  @ApiOperation({ summary: 'Remove um artefato (soft-delete)' })
+  @ApiOperation({ summary: 'Remove um artefato (soft-delete e limpeza em disco)' })
   remove(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.artifactsService.remove(id);
   }
@@ -83,6 +134,17 @@ export class ArtifactsController {
 @Controller('public')
 export class PublicArtifactsController {
   constructor(private readonly artifactsService: ArtifactsService) {}
+
+  @Get('artifacts/:token/download')
+  @Header('X-Robots-Tag', 'noindex, nofollow')
+  @ApiOperation({ summary: 'Faz o download direto de um artefato público pelo token' })
+  async downloadPublicArtifact(
+    @Param('token') token: string,
+    @Res() res: Response,
+  ) {
+    const source = await this.artifactsService.resolvePublicDownloadByToken(token);
+    sendArtifactDownload(res, source);
+  }
 
   @Get('artifacts/:token')
   @Header('X-Robots-Tag', 'noindex, nofollow')

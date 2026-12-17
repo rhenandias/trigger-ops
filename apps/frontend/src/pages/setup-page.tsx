@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertCircle, ShieldCheck } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { toastError } from "@/components/ui/toast";
 import {
   Card,
   CardContent,
@@ -27,7 +27,6 @@ export function SetupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [isDark, setIsDark] = useState(
     () => localStorage.getItem("trigger_ops_theme") === "dark",
@@ -41,14 +40,19 @@ export function SetupPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setError(null);
 
     if (password.length < 8) {
-      setError("A senha deve ter no mínimo 8 caracteres.");
+      toastError(
+        "A senha deve ter no mínimo 8 caracteres.",
+        "Não foi possível continuar",
+      );
       return;
     }
     if (password !== confirmPassword) {
-      setError("A confirmação de senha não confere.");
+      toastError(
+        "A confirmação de senha não confere.",
+        "Não foi possível continuar",
+      );
       return;
     }
 
@@ -57,10 +61,11 @@ export function SetupPage() {
       await completeSetup(name, email, password);
       navigate("/", { replace: true });
     } catch (err) {
-      setError(
+      toastError(
         err instanceof Error
           ? err.message
           : "Erro ao concluir o setup inicial.",
+        "Não foi possível continuar",
       );
     } finally {
       setSubmitting(false);
@@ -96,14 +101,6 @@ export function SetupPage() {
 
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <Alert variant="destructive">
-                <AlertCircle className="size-4" />
-                <AlertTitle>Não foi possível continuar</AlertTitle>
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-
             <div className="space-y-2">
               <Label htmlFor="setup-name">Nome completo</Label>
               <Input

@@ -2,6 +2,15 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
+  ARTIFACTS_CONFIG_SETTING_KEY,
+  ArtifactExtensionRule,
+  ArtifactSettingsConfig,
+  DEFAULT_ARTIFACT_EXTENSIONS,
+  DEFAULT_MAX_ARTIFACT_SIZE_MB,
+  inferExtensionDefaults,
+  normalizeExtension,
+} from '../artifacts/artifact-formats.util';
+import {
   AppSetting,
   CodeRepository,
   CodeRepositoryStatus,
@@ -246,6 +255,146 @@ export class SettingsService {
     return this.getBrandingConfig();
   }
 
+  async getArtifactsConfig(): Promise<ArtifactSettingsConfig> {
+    const record = await this.settingsRepo.findOne({
+      where: { key: ARTIFACTS_CONFIG_SETTING_KEY },
+    });
+
+    if (!record?.value) {
+      return {
+        maxFileSizeMb: DEFAULT_MAX_ARTIFACT_SIZE_MB,
+        extensions: DEFAULT_ARTIFACT_EXTENSIONS.map((item) => ({ ...item })),
+        isCustom: false,
+        updatedAt: null,
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(record.value) as {
+        maxFileSizeMb?: number;
+        extensions?: ArtifactExtensionRule[];
+      };
+      const maxFileSizeMb =
+        typeof parsed.maxFileSizeMb === 'number' &&
+        Number.isFinite(parsed.maxFileSizeMb) &&
+        parsed.maxFileSizeMb >= 1 &&
+        parsed.maxFileSizeMb <= 200
+          ? Math.round(parsed.maxFileSizeMb)
+          : DEFAULT_MAX_ARTIFACT_SIZE_MB;
+
+      const extensions = Array.isArray(parsed.extensions)
+        ? parsed.extensions
+            .map((item) => {
+              const ext = normalizeExtension(String(item.ext || ''));
+              if (!/^\.[a-z0-9][a-z0-9._-]{0,19}$/.test(ext)) return null;
+              const inferred = inferExtensionDefaults(ext);
+              const isDefault = DEFAULT_ARTIFACT_EXTENSIONS.some((d) => d.ext === ext);
+              return {
+                ext,
+                label: String(item.label || inferred.label).trim().slice(0, 80) || inferred.label,
+                mimeType:
+                  String(item.mimeType || inferred.mimeType).trim().slice(0, 80) ||
+                  inferred.mimeType,
+                isBinary:
+                  typeof item.isBinary === 'boolean' ? item.isBinary : inferred.isBinary,
+                enabled: Boolean(item.enabled),
+                isDefault,
+              } as ArtifactExtensionRule;
+            })
+            .filter((x): x is ArtifactExtensionRule => Boolean(x))
+        : DEFAULT_ARTIFACT_EXTENSIONS.map((item) => ({ ...item }));
+
+      return {
+        maxFileSizeMb,
+        extensions,
+        isCustom: true,
+        updatedAt: record.updatedAt ?? null,
+      };
+    } catch {
+      return {
+        maxFileSizeMb: DEFAULT_MAX_ARTIFACT_SIZE_MB,
+        extensions: DEFAULT_ARTIFACT_EXTENSIONS.map((item) => ({ ...item })),
+        isCustom: false,
+        updatedAt: null,
+      };
+    }
+  }
+
+  async updateArtifactsConfig(input: {
+    maxFileSizeMb?: number;
+    extensions?: Array<{
+      ext: string;
+      label?: string;
+      mimeType?: string;
+      isBinary?: boolean;
+      enabled: boolean;
+    }>;
+    resetToDefault?: boolean;
+  }): Promise<ArtifactSettingsConfig> {
+    if (input.resetToDefault) {
+      await this.settingsRepo.delete({ key: ARTIFACTS_CONFIG_SETTING_KEY });
+      return this.getArtifactsConfig();
+    }
+
+    const current = await this.getArtifactsConfig();
+    let nextMaxSize = current.maxFileSizeMb;
+    if (input.maxFileSizeMb !== undefined) {
+      if (
+        !Number.isFinite(input.maxFileSizeMb) ||
+        input.maxFileSizeMb < 1 ||
+        input.maxFileSizeMb > 200
+      ) {
+        throw new BadRequestException(
+          'O tamanho máximo por arquivo deve estar entre 1 MB e 200 MB.',
+        );
+      }
+      nextMaxSize = Math.round(input.maxFileSizeMb);
+    }
+
+    let nextExtensions = current.extensions;
+    if (input.extensions !== undefined) {
+      const seen = new Set<string>();
+      const validated: ArtifactExtensionRule[] = [];
+
+      for (const raw of input.extensions) {
+        const ext = normalizeExtension(String(raw.ext || ''));
+        if (!/^\.[a-z0-9][a-z0-9._-]{0,19}$/.test(ext)) {
+          throw new BadRequestException(
+            `Extensão inválida: "${raw.ext}". Use letras/números iniciando com ponto (ex.: .csv, .xlsx).`,
+          );
+        }
+        if (seen.has(ext)) {
+          throw new BadRequestException(`A extensão "${ext}" foi informada em duplicidade.`);
+        }
+        seen.add(ext);
+
+        const inferred = inferExtensionDefaults(ext);
+        const isDefault = DEFAULT_ARTIFACT_EXTENSIONS.some((d) => d.ext === ext);
+        validated.push({
+          ext,
+          label: String(raw.label || inferred.label).trim().slice(0, 80) || inferred.label,
+          mimeType:
+            String(raw.mimeType || inferred.mimeType).trim().slice(0, 80) || inferred.mimeType,
+          isBinary: typeof raw.isBinary === 'boolean' ? raw.isBinary : inferred.isBinary,
+          enabled: Boolean(raw.enabled),
+          isDefault,
+        });
+      }
+
+      nextExtensions = validated;
+    }
+
+    const entity = this.settingsRepo.create({
+      key: ARTIFACTS_CONFIG_SETTING_KEY,
+      value: JSON.stringify({
+        maxFileSizeMb: nextMaxSize,
+        extensions: nextExtensions,
+      }),
+    });
+    await this.settingsRepo.save(entity);
+    return this.getArtifactsConfig();
+  }
+
   async previewPrompt(input: {
     promptTemplate?: string;
     credentialIds?: string[];
@@ -300,6 +449,7 @@ export class SettingsService {
     }
 
     const config = await this.getPromptTemplateConfig();
+    const artifactsCfg = input.artifactsEnabled ? await this.getArtifactsConfig() : null;
     const envelope = input.envelopeOverride?.trim() || config.template;
 
     const { finalPrompt, credentialsContext } = composeFinalPrompt({
@@ -312,6 +462,8 @@ export class SettingsService {
       repositories,
       artifactsEnabled: Boolean(input.artifactsEnabled),
       artifactsPublicByDefault: Boolean(input.artifactsEnabled && input.artifactsPublicByDefault),
+      artifactExtensions: artifactsCfg?.extensions,
+      artifactMaxSizeMb: artifactsCfg?.maxFileSizeMb,
     });
 
     return {

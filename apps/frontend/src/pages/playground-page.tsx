@@ -33,7 +33,18 @@ import {
   PromptContextPanel,
   type LinkedRepositoryResource,
 } from '@/components/prompt-context-panel'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { toastError, toastSuccess } from '@/components/ui/toast'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -94,6 +105,7 @@ const DRAFT_STORAGE_KEY = 'trigger_ops_playground_draft_v1'
 
 const CREDENTIAL_CATEGORY_LABELS: Record<CredentialType, string> = {
   SSH: 'Servidor SSH',
+  POSTGRESQL: 'PostgreSQL',
   AWS_CLI: 'AWS CLI',
   SUPABASE_CLI: 'Supabase CLI',
   GITHUB_CLI: 'GitHub CLI',
@@ -360,7 +372,6 @@ export function PlaygroundPage() {
   const [configTab, setConfigTab] = useState<
     'code' | 'general' | 'provider' | 'resources' | 'inputs'
   >('code')
-  const [formError, setFormError] = useState<string | null>(null)
 
   // Execução ao vivo (painel direito)
   const [submitting, setSubmitting] = useState(false)
@@ -388,7 +399,6 @@ export function PlaygroundPage() {
   // Modal: Pré-visualização do Prompt Final
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
-  const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewText, setPreviewText] = useState('')
   const [previewIsCustom, setPreviewIsCustom] = useState(false)
   const [previewCopied, setPreviewCopied] = useState(false)
@@ -405,7 +415,6 @@ export function PlaygroundPage() {
   const [saveCategory, setSaveCategory] = useState('Geral')
   const [saveDescription, setSaveDescription] = useState('')
   const [savingAutomation, setSavingAutomation] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
 
   // Carrega catálogos iniciais
   useEffect(() => {
@@ -589,6 +598,7 @@ export function PlaygroundPage() {
   const credentialCategoryOptions = useMemo(() => {
     const knownOrder: CredentialType[] = [
       'SSH',
+      'POSTGRESQL',
       'GITHUB_CLI',
       'AWS_CLI',
       'SUPABASE_CLI',
@@ -761,7 +771,6 @@ export function PlaygroundPage() {
   const handleOpenPromptPreview = async () => {
     setPreviewOpen(true)
     setPreviewLoading(true)
-    setPreviewError(null)
     setPreviewCopied(false)
     try {
       const res = await api.previewPrompt({
@@ -787,7 +796,8 @@ export function PlaygroundPage() {
       setPreviewText(res.finalPrompt)
       setPreviewIsCustom(res.isCustomEnvelope)
     } catch (err) {
-      setPreviewError(
+      setPreviewOpen(false)
+      toastError(
         err instanceof Error ? err.message : 'Erro ao gerar pré-visualização.',
       )
     } finally {
@@ -804,7 +814,6 @@ export function PlaygroundPage() {
 
   const handleExecute = async () => {
     if (!canExecute || submitting) return
-    setFormError(null)
 
     const needsScript =
       draft.executionMode === 'SCRIPT_ONLY' ||
@@ -814,17 +823,17 @@ export function PlaygroundPage() {
       draft.executionMode === 'HYBRID_SCRIPT_THEN_AI'
 
     if (needsScript && !draft.scriptContent.trim()) {
-      setFormError('Informe o script Bash para executar neste modo.')
+      toastError('Informe o script Bash para executar neste modo.')
       setConfigTab('code')
       return
     }
     if (needsAi && !draft.promptTemplate.trim()) {
-      setFormError('Escreva um prompt antes de executar no Playground.')
+      toastError('Escreva um prompt antes de executar no Playground.')
       setConfigTab('code')
       return
     }
     if (needsAi && (!draft.aiProviderId || draft.aiProviderId === 'none')) {
-      setFormError('Selecione um provedor de IA na aba Provedor.')
+      toastError('Selecione um provedor de IA na aba Provedor.')
       setConfigTab('provider')
       return
     }
@@ -883,7 +892,7 @@ export function PlaygroundPage() {
 
       setActiveExecutionId(res.executionId)
     } catch (err) {
-      setFormError(
+      toastError(
         err instanceof Error ? err.message : 'Erro ao disparar execução no Playground.',
       )
     } finally {
@@ -904,7 +913,6 @@ export function PlaygroundPage() {
   const handleReset = () => {
     const firstEnabled = enabledProviders[0]?.id ?? 'none'
     setDraft({ ...DEFAULT_DRAFT, aiProviderId: firstEnabled })
-    setFormError(null)
   }
 
   const openSaveAsAutomation = () => {
@@ -914,21 +922,19 @@ export function PlaygroundPage() {
     setSaveSlugTouched(false)
     setSaveCategory('Geral')
     setSaveDescription('')
-    setSaveError(null)
     setSaveDialogOpen(true)
   }
 
   const handleSaveAsAutomation = async (e: FormEvent) => {
     e.preventDefault()
-    setSaveError(null)
     const cleanName = saveName.trim()
     const cleanSlug = saveSlug.trim().toLowerCase()
     if (cleanName.length < 2) {
-      setSaveError('Informe um nome com pelo menos 2 caracteres.')
+      toastError('Informe um nome com pelo menos 2 caracteres.')
       return
     }
     if (!/^[a-z0-9-]+$/.test(cleanSlug) || cleanSlug.length < 2) {
-      setSaveError('O slug deve conter apenas letras minúsculas, números e hífens.')
+      toastError('O slug deve conter apenas letras minúsculas, números e hífens.')
       return
     }
 
@@ -979,8 +985,9 @@ export function PlaygroundPage() {
       })
       setAutomations((prev) => [created, ...prev])
       setSaveDialogOpen(false)
+      toastSuccess('Automação salva com sucesso.')
     } catch (err) {
-      setSaveError(
+      toastError(
         err instanceof Error ? err.message : 'Erro ao salvar como automação.',
       )
     } finally {
@@ -1052,16 +1059,34 @@ export function PlaygroundPage() {
               Salvar como Automação
             </Button>
           )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleReset}
-            disabled={submitting || isRunning}
-          >
-            <RotateCcw className="mr-1.5 size-4" />
-            Limpar
-          </Button>
+          <AlertDialog>
+            <AlertDialogTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={submitting || isRunning}
+                >
+                  <RotateCcw className="mr-1.5 size-4" />
+                  Limpar
+                </Button>
+              }
+            />
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Limpar rascunho do Playground?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  O prompt, script Bash, recursos vinculados e parâmetros de entrada preenchidos no
+                  rascunho atual serão descartados.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                <AlertDialogAction onClick={handleReset}>Limpar rascunho</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           {isRunning ? (
             <Button
               type="button"
@@ -1094,12 +1119,6 @@ export function PlaygroundPage() {
           )}
         </div>
       </div>
-
-      {formError && (
-        <Alert variant="destructive">
-          <AlertDescription>{formError}</AlertDescription>
-        </Alert>
-      )}
 
       {/* Split View: Esquerda (Configuração) | Direita (Execução ao vivo) */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
@@ -1345,7 +1364,7 @@ export function PlaygroundPage() {
                 <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
                   <div className="flex items-center gap-2 text-sm font-medium">
                     <FileText className="size-4 text-violet-600 dark:text-violet-400" />
-                    <span>Artefatos de Execução (.md)</span>
+                    <span>Artefatos de Execução</span>
                   </div>
 
                   <div className="divide-y">
@@ -1358,8 +1377,8 @@ export function PlaygroundPage() {
                           Habilitar geração de artefatos
                         </Label>
                         <p className="text-xs text-muted-foreground">
-                          Instrui o agente a manter a notificação resumida e salvar a análise
-                          detalhada em documentos Markdown.
+                          Permite gerar e disponibilizar arquivos nos formatos habilitados em
+                          Configurações (como relatórios Markdown, tabelas CSV e exportações).
                         </p>
                       </div>
                       <Switch
@@ -2335,10 +2354,6 @@ export function PlaygroundPage() {
                 <Loader2 className="size-4 animate-spin" />
                 Montando pré-visualização...
               </div>
-            ) : previewError ? (
-              <Alert variant="destructive">
-                <AlertDescription>{previewError}</AlertDescription>
-              </Alert>
             ) : (
               <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
                 {previewText ||
@@ -2461,12 +2476,6 @@ export function PlaygroundPage() {
           </DialogHeader>
 
           <form onSubmit={handleSaveAsAutomation} className="space-y-4">
-            {saveError && (
-              <Alert variant="destructive">
-                <AlertDescription>{saveError}</AlertDescription>
-              </Alert>
-            )}
-
             <div className="space-y-1.5">
               <Label htmlFor="save-auto-name">Nome *</Label>
               <Input

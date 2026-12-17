@@ -8,6 +8,7 @@ import githubLogo from '@/assets/integrations/github.svg'
 import grafanaLogo from '@/assets/integrations/grafana.svg'
 import n8nLogo from '@/assets/integrations/n8n.svg'
 import portainerLogo from '@/assets/integrations/portainer.svg'
+import postgresqlLogo from '@/assets/integrations/postgresql.svg'
 import supabaseLogo from '@/assets/integrations/supabase.svg'
 import uptimeKumaLogo from '@/assets/integrations/uptime-kuma.svg'
 import type { CredentialType, CredentialTypeSchema } from '@/lib/api'
@@ -145,6 +146,31 @@ export const CREDENTIAL_CATALOG_MAP: Record<CredentialType, CredentialCatalogMet
     keywords: ['linux', 'servidor', 'terminal', 'chave privada', 'pem', 'host', 'remoto'],
     iconBgClass: 'bg-slate-100 text-slate-900 dark:bg-slate-800/80 dark:text-slate-100',
     renderLogo: (className) => <SshLogo className={className} />,
+  },
+  POSTGRESQL: {
+    type: 'POSTGRESQL',
+    category: 'Banco de Dados',
+    summary:
+      'Conexão direta ou via túnel SSH a bancos PostgreSQL (URI completa ou parâmetros separados), com cliente psql pronto para uso e proteção Somente Leitura.',
+    docsUrl: 'https://www.postgresql.org/docs/current/app-psql.html',
+    docsLabel: 'Docs PostgreSQL',
+    keywords: [
+      'postgres',
+      'postgresql',
+      'psql',
+      'sql',
+      'banco de dados',
+      'database',
+      'rds',
+      'aurora',
+      'neon',
+      'ssh tunnel',
+      'dbeaver',
+    ],
+    iconBgClass: 'bg-sky-50/80 dark:bg-sky-950/35',
+    renderLogo: (className) => (
+      <IntegrationImageLogo src={postgresqlLogo} className={className} />
+    ),
   },
   AWS_CLI: {
     type: 'AWS_CLI',

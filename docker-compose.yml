@@ -72,8 +72,10 @@ services:
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-Administrador}
       REPOS_BASE_DIR: ${REPOS_BASE_DIR:-/data/repos}
+      ARTIFACTS_BASE_DIR: ${ARTIFACTS_BASE_DIR:-/data/artifacts}
     volumes:
       - repos_data:/data/repos
+      - artifacts_data:/data/artifacts
       - ai_home:/home/node
     healthcheck:
       test:
@@ -118,8 +120,10 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Defina APP_ENCRYPTION_KEY no .env}
       REPOS_BASE_DIR: ${REPOS_BASE_DIR:-/data/repos}
+      ARTIFACTS_BASE_DIR: ${ARTIFACTS_BASE_DIR:-/data/artifacts}
     volumes:
       - repos_data:/data/repos
+      - artifacts_data:/data/artifacts
       - ai_home:/home/node
     networks:
       - internal
@@ -141,6 +145,7 @@ volumes:
   pg_data:
   redis_data:
   repos_data:
+  artifacts_data:
   ai_home:
 
 networks:

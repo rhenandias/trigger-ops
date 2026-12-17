@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   LayoutGrid,
+  Link2,
   Loader2,
+  Lock,
   PlugZap,
   Plus,
   Save,
@@ -17,7 +21,7 @@ import {
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
 import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -57,6 +61,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import {
   Table,
   TableBody,
@@ -101,11 +106,40 @@ function slugify(text: string): string {
     .slice(0, 100)
 }
 
-function renderCredentialTypeBadge(type: CredentialType) {
+function renderCredentialTypeBadge(type: CredentialType, item?: CredentialItem) {
   return (
-    <div className="inline-flex items-center gap-2">
+    <div className="inline-flex flex-wrap items-center gap-1.5">
       <CredentialIntegrationIcon type={type} className="size-5 shrink-0" />
       <Badge variant="outline">{type}</Badge>
+      {type === 'POSTGRESQL' && item && (
+        <>
+          {String(item.metadata?.readOnly ?? 'true') !== 'false' && (
+            <Badge
+              variant="secondary"
+              className="gap-1 text-[10px] text-emerald-700 dark:text-emerald-400"
+              title="Sessão bloqueada em modo somente leitura (default_transaction_read_only=on)"
+            >
+              <Lock className="size-2.5" aria-hidden="true" />
+              Read-Only
+            </Badge>
+          )}
+          {String(item.metadata?.useSshTunnel || 'false') === 'true' && (
+            <Badge
+              variant="secondary"
+              className="gap-1 text-[10px]"
+              title={`Túnel SSH via ${String(item.metadata?.sshCredentialSlug || 'SSH')}`}
+            >
+              <Link2 className="size-2.5" aria-hidden="true" />
+              SSH
+            </Badge>
+          )}
+          {Boolean(item.metadata?.detectedVersion) && (
+            <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
+              v{String(item.metadata.detectedVersion)}
+            </Badge>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -128,6 +162,315 @@ function renderCredentialStatusBadge(item: CredentialItem) {
   return <Badge variant="outline">Não testada</Badge>
 }
 
+interface DynamicFieldRenderContext {
+  isEditMode: boolean
+  canEdit: boolean
+  items: CredentialItem[]
+  editingId: string | null
+  editingMetadata?: Record<string, unknown>
+  formFields: Record<string, string>
+  setFormFields: React.Dispatch<React.SetStateAction<Record<string, string>>>
+  revealedSecrets: Record<string, boolean>
+  setRevealedSecrets: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
+}
+
+function formatLinkedCredentialLabel(cred: CredentialItem): string {
+  const statusTag =
+    cred.lastTestStatus === 'OK'
+      ? '✓ Verificada'
+      : cred.lastTestStatus === 'ERROR'
+        ? '✕ Com erro'
+        : 'Não testada'
+  if (cred.type === 'SSH') {
+    const host = String(cred.metadata?.host || '').trim()
+    const port = String(cred.metadata?.port || '22').trim()
+    const user = String(cred.metadata?.username || 'root').trim()
+    const target = host ? ` (${user}@${host}:${port})` : ''
+    return `${cred.name}${target} — ${statusTag}`
+  }
+  return `${cred.name} (${cred.slug}) — ${statusTag}`
+}
+
+function renderDynamicField(field: CredentialFieldSchema, ctx: DynamicFieldRenderContext) {
+  const {
+    isEditMode,
+    canEdit,
+    items,
+    editingId,
+    editingMetadata,
+    formFields,
+    setFormFields,
+    revealedSecrets,
+    setRevealedSecrets,
+  } = ctx
+
+  const fieldId = `field-${field.name}`
+  const helpId = field.helpText ? `help-${field.name}` : undefined
+  const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
+  const colSpanClass = field.colSpan === 1 ? 'space-y-1.5' : 'space-y-1.5 sm:col-span-2'
+
+  if (field.inputType === 'switch') {
+    const checked = currentVal === 'true'
+    return (
+      <div
+        key={field.name}
+        className="flex items-start justify-between gap-3 rounded-lg border bg-muted/25 p-3 sm:col-span-2"
+      >
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Label htmlFor={fieldId} className="cursor-pointer font-medium">
+              {field.label}
+            </Label>
+            {field.name === 'readOnly' && (
+              <Badge
+                variant={checked ? 'secondary' : 'outline'}
+                className={
+                  checked
+                    ? 'text-[10px] text-emerald-700 dark:text-emerald-400'
+                    : 'text-[10px] text-amber-700 dark:text-amber-400'
+                }
+              >
+                {checked ? 'Protegido (Read-Only)' : 'Escrita liberada'}
+              </Badge>
+            )}
+          </div>
+          {field.helpText && (
+            <p id={helpId} className="text-xs leading-relaxed text-muted-foreground">
+              {field.helpText}
+            </p>
+          )}
+        </div>
+        <Switch
+          id={fieldId}
+          checked={checked}
+          disabled={!canEdit}
+          aria-describedby={helpId}
+          onCheckedChange={(next) =>
+            setFormFields((prev) => ({ ...prev, [field.name]: next ? 'true' : 'false' }))
+          }
+        />
+      </div>
+    )
+  }
+
+  if (field.inputType === 'credential_select') {
+    const candidates = items
+      .filter(
+        (c) =>
+          (!field.credentialTypeFilter || c.type === field.credentialTypeFilter) &&
+          c.id !== editingId,
+      )
+      .sort((a, b) => {
+        const rank = (s: CredentialItem['lastTestStatus']) =>
+          s === 'OK' ? 0 : s === 'UNTESTED' ? 1 : 2
+        const diff = rank(a.lastTestStatus) - rank(b.lastTestStatus)
+        return diff !== 0 ? diff : a.name.localeCompare(b.name)
+      })
+
+    const selectedCred = candidates.find((c) => c.id === currentVal)
+
+    return (
+      <div key={field.name} className={colSpanClass}>
+        <Label htmlFor={fieldId}>
+          {field.label}
+          {field.required ? ' *' : ''}
+        </Label>
+        {candidates.length === 0 ? (
+          <div className="rounded-md border border-dashed bg-muted/30 p-2.5 text-xs text-muted-foreground">
+            Nenhuma credencial {field.credentialTypeFilter || ''} cadastrada no Hub ainda. Cadastre
+            e teste uma conexão SSH primeiro para vinculá-la aqui.
+          </div>
+        ) : (
+          <Select
+            value={currentVal}
+            onValueChange={(val) => {
+              if (val) setFormFields((prev) => ({ ...prev, [field.name]: val }))
+            }}
+            disabled={!canEdit}
+          >
+            <SelectTrigger id={fieldId} className="w-full" aria-describedby={helpId}>
+              <SelectValue placeholder="Selecione uma credencial SSH do Hub...">
+                {selectedCred
+                  ? formatLinkedCredentialLabel(selectedCred)
+                  : 'Selecione uma credencial SSH do Hub...'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {candidates.map((cred) => (
+                <SelectItem key={cred.id} value={cred.id}>
+                  {formatLinkedCredentialLabel(cred)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        {field.helpText && (
+          <p id={helpId} className="text-xs text-muted-foreground">
+            {field.helpText}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  if (field.inputType === 'select' && field.options) {
+    return (
+      <div key={field.name} className={colSpanClass}>
+        <Label htmlFor={fieldId}>
+          {field.label}
+          {field.required ? ' *' : ''}
+        </Label>
+        <Select
+          value={currentVal}
+          onValueChange={(val) => {
+            if (val) setFormFields((prev) => ({ ...prev, [field.name]: val }))
+          }}
+          disabled={!canEdit}
+        >
+          <SelectTrigger id={fieldId} className="w-full" aria-describedby={helpId}>
+            <SelectValue>
+              {field.options.find((o) => o.value === currentVal)?.label || currentVal}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {field.options.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {field.helpText && (
+          <p id={helpId} className="text-xs text-muted-foreground">
+            {field.helpText}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  if (field.inputType === 'textarea') {
+    return (
+      <div key={field.name} className={colSpanClass}>
+        <Label htmlFor={fieldId}>
+          {field.label}
+          {isEditMode && field.isSecret ? ' (deixe vazio para manter atual)' : ''}
+        </Label>
+        <Textarea
+          id={fieldId}
+          name={field.name}
+          placeholder={field.placeholder}
+          value={formFields[field.name] ?? ''}
+          onChange={(e) => setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))}
+          disabled={!canEdit}
+          required={field.required && (!field.isSecret || !isEditMode)}
+          aria-describedby={helpId}
+          className="font-mono text-xs"
+          rows={4}
+        />
+        {field.helpText && (
+          <p id={helpId} className="text-xs text-muted-foreground">
+            {field.helpText}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  if (field.inputType === 'password') {
+    const isRevealed = Boolean(revealedSecrets[field.name])
+    const savedUriSummary =
+      isEditMode &&
+      field.name === 'connectionString' &&
+      editingMetadata?.host &&
+      editingMetadata?.database
+        ? `${String(editingMetadata.username || 'postgres')}@${String(editingMetadata.host)}:${String(editingMetadata.port || '5432')}/${String(editingMetadata.database)} (sslmode: ${String(editingMetadata.sslMode || 'prefer')})`
+        : null
+
+    return (
+      <div key={field.name} className={colSpanClass}>
+        <Label htmlFor={fieldId}>
+          {field.label}
+          {isEditMode && field.isSecret ? ' (deixe vazio para manter atual)' : ''}
+        </Label>
+        <div className="relative">
+          <Input
+            id={fieldId}
+            name={field.name}
+            type={isRevealed ? 'text' : 'password'}
+            placeholder={field.placeholder}
+            value={formFields[field.name] ?? ''}
+            onChange={(e) => setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))}
+            disabled={!canEdit}
+            required={field.required && (!field.isSecret || !isEditMode)}
+            aria-describedby={helpId}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            className="pr-9 font-mono text-xs"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              setRevealedSecrets((prev) => ({ ...prev, [field.name]: !prev[field.name] }))
+            }
+            aria-pressed={isRevealed}
+            aria-label={isRevealed ? `Ocultar ${field.label}` : `Mostrar ${field.label}`}
+            className="absolute top-1/2 right-2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            {isRevealed ? (
+              <EyeOff className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Eye className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+        {savedUriSummary && (
+          <p className="font-mono text-[11px] text-muted-foreground">
+            Destino atual salvo no cofre: {savedUriSummary}
+          </p>
+        )}
+        {field.helpText && (
+          <p id={helpId} className="text-xs text-muted-foreground">
+            {field.helpText}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  const isTechnicalField = field.name !== 'description'
+
+  return (
+    <div key={field.name} className={colSpanClass}>
+      <Label htmlFor={fieldId}>
+        {field.label}
+        {field.required ? ' *' : ''}
+      </Label>
+      <Input
+        id={fieldId}
+        name={field.name}
+        type={field.inputType}
+        placeholder={field.placeholder}
+        value={currentVal}
+        onChange={(e) => setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))}
+        disabled={!canEdit}
+        required={field.required && !field.isSecret}
+        aria-describedby={helpId}
+        {...(isTechnicalField
+          ? { autoCorrect: 'off', autoCapitalize: 'none', spellCheck: false }
+          : {})}
+      />
+      {field.helpText && (
+        <p id={helpId} className="text-xs text-muted-foreground">
+          {field.helpText}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function CredentialsPage() {
   const { user } = useAuth()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
@@ -136,7 +479,6 @@ export function CredentialsPage() {
   const [items, setItems] = useState<CredentialItem[]>([])
   const [viewMode, setViewMode] = useViewMode('credentials', 'table')
   const [loading, setLoading] = useState(true)
-  const [pageError, setPageError] = useState<string | null>(null)
   const { search, setSearch, filterValues, setFilterValues } =
     usePersistedListFilters('credentials')
 
@@ -153,8 +495,8 @@ export function CredentialsPage() {
   const [slugTouched, setSlugTouched] = useState(false)
   const [formName, setFormName] = useState('')
   const [formFields, setFormFields] = useState<Record<string, string>>({})
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({})
   const [saving, setSaving] = useState(false)
-  const [modalMsg, setModalMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
 
   // Teste dentro do modal
   const [testing, setTesting] = useState(false)
@@ -166,7 +508,6 @@ export function CredentialsPage() {
 
   const loadData = async () => {
     setLoading(true)
-    setPageError(null)
     try {
       const [schemaList, credList] = await Promise.all([
         api.getCredentialTypes(),
@@ -176,7 +517,7 @@ export function CredentialsPage() {
       setItems(credList)
       return credList
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Erro ao carregar credenciais.')
+      toastError(err instanceof Error ? err.message : 'Erro ao carregar credenciais.')
       return []
     } finally {
       setLoading(false)
@@ -252,7 +593,7 @@ export function CredentialsPage() {
     setSlugTouched(false)
     setFormName('')
     setFormFields({})
-    setModalMsg(null)
+    setRevealedSecrets({})
     setTestResult(null)
     setCatalogFromForm(false)
     setCatalogOpen(true)
@@ -280,8 +621,8 @@ export function CredentialsPage() {
       setFormName('')
       setFormFields({})
     }
-    setModalMsg(null)
     setTestResult(null)
+    setRevealedSecrets({})
     setCatalogFromForm(false)
     setDialogOpen(true)
   }
@@ -298,7 +639,7 @@ export function CredentialsPage() {
       initial[k] = String(v ?? '')
     }
     setFormFields(initial)
-    setModalMsg(null)
+    setRevealedSecrets({})
     setTestResult(null)
     setDialogOpen(true)
   }
@@ -314,7 +655,6 @@ export function CredentialsPage() {
     e.preventDefault()
     if (!activeSchema) return
     setSaving(true)
-    setModalMsg(null)
 
     const metadata: Record<string, unknown> = {}
     const secrets: Record<string, unknown> = {}
@@ -322,6 +662,12 @@ export function CredentialsPage() {
     for (const field of activeSchema.fields) {
       const visible = isFieldVisible(field, activeSchema.fields, formFields)
       const val = formFields[field.name] ?? field.defaultValue ?? ''
+      if (visible && field.required && (!field.isSecret || !editing) && val.trim() === '') {
+        setSaving(false)
+        toastError(`Preencha o campo obrigatório "${field.label}".`)
+        document.getElementById(`field-${field.name}`)?.focus()
+        return
+      }
       if (field.isSecret) {
         if (visible && val.trim() !== '') secrets[field.name] = val
       } else if (visible) {
@@ -340,7 +686,7 @@ export function CredentialsPage() {
         })
         await loadData()
         setEditing(updated)
-        setModalMsg({ type: 'ok', text: 'Credencial atualizada com sucesso.' })
+        toastSuccess('Credencial atualizada com sucesso.')
       } else {
         await api.createCredential({
           slug: formSlug.trim().toLowerCase(),
@@ -352,12 +698,10 @@ export function CredentialsPage() {
         })
         setDialogOpen(false)
         await loadData()
+        toastSuccess('Credencial criada com sucesso.')
       }
     } catch (err) {
-      setModalMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao salvar credencial.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao salvar credencial.')
     } finally {
       setSaving(false)
     }
@@ -367,7 +711,6 @@ export function CredentialsPage() {
     if (!editing) return
     setTesting(true)
     setTestResult(null)
-    setModalMsg(null)
     try {
       const res = await api.testCredential(editing.id)
       setTestResult({ ok: res.ok, message: res.message, testedAt: res.testedAt })
@@ -394,8 +737,9 @@ export function CredentialsPage() {
         setEditing(null)
       }
       await loadData()
+      toastSuccess('Credencial removida com sucesso.')
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Erro ao remover credencial.')
+      toastError(err instanceof Error ? err.message : 'Erro ao remover credencial.')
     }
   }
 
@@ -418,13 +762,6 @@ export function CredentialsPage() {
           )}
         </div>
       </div>
-
-      {pageError && (
-        <Alert variant="destructive">
-          <AlertTitle>Erro</AlertTitle>
-          <AlertDescription>{pageError}</AlertDescription>
-        </Alert>
-      )}
 
       <DataListToolbar
         searchValue={search}
@@ -510,7 +847,7 @@ export function CredentialsPage() {
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {item.slug}
                       </TableCell>
-                      <TableCell>{renderCredentialTypeBadge(item.type)}</TableCell>
+                      <TableCell>{renderCredentialTypeBadge(item.type, item)}</TableCell>
                       <TableCell>{renderCredentialStatusBadge(item)}</TableCell>
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-1.5">
@@ -606,7 +943,7 @@ export function CredentialsPage() {
 
               <CardContent className="space-y-2">
                 <div className="flex flex-wrap gap-1.5">
-                  {renderCredentialTypeBadge(item.type)}
+                  {renderCredentialTypeBadge(item.type, item)}
                 </div>
               </CardContent>
 
@@ -706,12 +1043,6 @@ export function CredentialsPage() {
             </DialogDescription>
           </DialogHeader>
 
-          {modalMsg && (
-            <Alert variant={modalMsg.type === 'error' ? 'destructive' : 'default'}>
-              <AlertDescription>{modalMsg.text}</AlertDescription>
-            </Alert>
-          )}
-
           {editing ? (
             <Tabs
               value={modalTab}
@@ -748,66 +1079,23 @@ export function CredentialsPage() {
                     </div>
                   </div>
 
-                  {activeSchema?.fields
-                    .filter((field) => isFieldVisible(field, activeSchema.fields, formFields))
-                    .map((field) => {
-                      const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
-                    return (
-                      <div key={field.name} className="space-y-1.5">
-                        <Label htmlFor={`field-${field.name}`}>
-                          {field.label}
-                          {field.isSecret ? ' (deixe vazio para manter atual)' : ''}
-                        </Label>
-                        {field.inputType === 'select' && field.options ? (
-                          <Select
-                            value={currentVal}
-                            onValueChange={(val) => {
-                              if (val) setFormFields((prev) => ({ ...prev, [field.name]: val }))
-                            }}
-                            disabled={!canEdit}
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue>
-                                {field.options.find((o) => o.value === currentVal)?.label ||
-                                  currentVal}
-                              </SelectValue>
-                            </SelectTrigger>
-                            <SelectContent>
-                              {field.options.map((opt) => (
-                                <SelectItem key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : field.inputType === 'textarea' ? (
-                          <Textarea
-                            id={`field-${field.name}`}
-                            placeholder={field.placeholder}
-                            value={formFields[field.name] ?? ''}
-                            onChange={(e) =>
-                              setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))
-                            }
-                            disabled={!canEdit}
-                            className="font-mono text-xs"
-                            rows={4}
-                          />
-                        ) : (
-                          <Input
-                            id={`field-${field.name}`}
-                            type={field.inputType}
-                            placeholder={field.placeholder}
-                            value={currentVal}
-                            onChange={(e) =>
-                              setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))
-                            }
-                            disabled={!canEdit}
-                            required={field.required && !field.isSecret}
-                          />
-                        )}
-                      </div>
-                    )
-                  })}
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    {activeSchema?.fields
+                      .filter((field) => isFieldVisible(field, activeSchema.fields, formFields))
+                      .map((field) =>
+                        renderDynamicField(field, {
+                          isEditMode: true,
+                          canEdit,
+                          items,
+                          editingId: editing.id,
+                          editingMetadata: editing.metadata,
+                          formFields,
+                          setFormFields,
+                          revealedSecrets,
+                          setRevealedSecrets,
+                        }),
+                      )}
+                  </div>
 
                   <DialogFooter>
                     <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
@@ -926,60 +1214,22 @@ export function CredentialsPage() {
                 </div>
               </div>
 
-              {activeSchema?.fields
-                .filter((field) => isFieldVisible(field, activeSchema.fields, formFields))
-                .map((field) => {
-                  const currentVal = formFields[field.name] ?? field.defaultValue ?? ''
-                return (
-                  <div key={field.name} className="space-y-1.5">
-                    <Label htmlFor={`field-${field.name}`}>{field.label}</Label>
-                    {field.inputType === 'select' && field.options ? (
-                      <Select
-                        value={currentVal}
-                        onValueChange={(val) => {
-                          if (val) setFormFields((prev) => ({ ...prev, [field.name]: val }))
-                        }}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue>
-                            {field.options.find((o) => o.value === currentVal)?.label || currentVal}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {field.options.map((opt) => (
-                            <SelectItem key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : field.inputType === 'textarea' ? (
-                      <Textarea
-                        id={`field-${field.name}`}
-                        placeholder={field.placeholder}
-                        value={formFields[field.name] ?? ''}
-                        onChange={(e) =>
-                          setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))
-                        }
-                        required={field.required}
-                        className="font-mono text-xs"
-                        rows={4}
-                      />
-                    ) : (
-                      <Input
-                        id={`field-${field.name}`}
-                        type={field.inputType}
-                        placeholder={field.placeholder}
-                        value={currentVal}
-                        onChange={(e) =>
-                          setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))
-                        }
-                        required={field.required}
-                      />
-                    )}
-                  </div>
-                )
-              })}
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                {activeSchema?.fields
+                  .filter((field) => isFieldVisible(field, activeSchema.fields, formFields))
+                  .map((field) =>
+                    renderDynamicField(field, {
+                      isEditMode: false,
+                      canEdit: true,
+                      items,
+                      editingId: null,
+                      formFields,
+                      setFormFields,
+                      revealedSecrets,
+                      setRevealedSecrets,
+                    }),
+                  )}
+              </div>
 
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>

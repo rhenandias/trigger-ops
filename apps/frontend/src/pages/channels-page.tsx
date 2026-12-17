@@ -16,7 +16,7 @@ import {
 } from "@/components/data-list-toolbar";
 import { hasActiveFilters, matchesSearchQuery } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { toastError, toastSuccess } from "@/components/ui/toast";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -117,7 +117,6 @@ export function ChannelsPage() {
   const [items, setItems] = useState<NotificationChannelItem[]>([]);
   const [viewMode, setViewMode] = useViewMode("channels", "table");
   const [loading, setLoading] = useState(true);
-  const [pageError, setPageError] = useState<string | null>(null);
   const { search, setSearch, filterValues, setFilterValues } =
     usePersistedListFilters("channels");
 
@@ -136,10 +135,6 @@ export function ChannelsPage() {
   const [formEnabled, setFormEnabled] = useState(true);
   const [formFields, setFormFields] = useState<Record<string, string | string[]>>({});
   const [saving, setSaving] = useState(false);
-  const [modalMsg, setModalMsg] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
 
   // Teste de envio dentro do modal
   const [testMessage, setTestMessage] = useState(
@@ -155,7 +150,6 @@ export function ChannelsPage() {
 
   const loadData = async () => {
     setLoading(true);
-    setPageError(null);
     try {
       const [schemaList, channelList] = await Promise.all([
         api.getChannelTypes(),
@@ -165,7 +159,7 @@ export function ChannelsPage() {
       setItems(channelList);
       return channelList;
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao carregar canais.",
       );
       return [];
@@ -274,7 +268,6 @@ export function ChannelsPage() {
     setSlugTouched(false);
     setFormEnabled(true);
     setFormFields(buildDefaultFields("MS_TEAMS"));
-    setModalMsg(null);
     setTestResult(null);
     setCatalogFromForm(false);
     setCatalogOpen(true);
@@ -303,7 +296,6 @@ export function ChannelsPage() {
       setFormEnabled(true);
       setFormFields(buildDefaultFields(type));
     }
-    setModalMsg(null);
     setTestResult(null);
     setCatalogFromForm(false);
     setDialogOpen(true);
@@ -329,7 +321,6 @@ export function ChannelsPage() {
       }
     }
     setFormFields(initial);
-    setModalMsg(null);
     setTestResult(null);
     setDialogOpen(true);
   };
@@ -345,7 +336,6 @@ export function ChannelsPage() {
     e.preventDefault();
     if (!activeSchema) return;
     setSaving(true);
-    setModalMsg(null);
 
     const templateConfig: Record<string, unknown> = {};
     const secrets: Record<string, unknown> = {};
@@ -382,7 +372,7 @@ export function ChannelsPage() {
         });
         await loadData();
         setEditing(updated);
-        setModalMsg({ type: "ok", text: "Canal atualizado com sucesso." });
+        toastSuccess("Canal atualizado com sucesso.");
       } else {
         await api.createChannel({
           slug: formSlug.trim().toLowerCase(),
@@ -394,12 +384,10 @@ export function ChannelsPage() {
         });
         setDialogOpen(false);
         await loadData();
+        toastSuccess("Canal criado com sucesso.");
       }
     } catch (err) {
-      setModalMsg({
-        type: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar canal.",
-      });
+      toastError(err instanceof Error ? err.message : "Erro ao salvar canal.");
     } finally {
       setSaving(false);
     }
@@ -410,7 +398,7 @@ export function ChannelsPage() {
       await api.updateChannel(item.id, { isEnabled: !item.isEnabled });
       await loadData();
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao alterar status do canal.",
       );
     }
@@ -420,7 +408,6 @@ export function ChannelsPage() {
     if (!editing) return;
     setTesting(true);
     setTestResult(null);
-    setModalMsg(null);
     try {
       const res = await api.testChannel(editing.id, testMessage);
       setTestResult(res);
@@ -448,8 +435,9 @@ export function ChannelsPage() {
         setEditing(null);
       }
       await loadData();
+      toastSuccess("Canal removido com sucesso.");
     } catch (err) {
-      setPageError(
+      toastError(
         err instanceof Error ? err.message : "Erro ao remover canal.",
       );
     }
@@ -638,13 +626,6 @@ export function ChannelsPage() {
           )}
         </div>
       </div>
-
-      {pageError && (
-        <Alert variant="destructive">
-          <AlertTitle>Erro</AlertTitle>
-          <AlertDescription>{pageError}</AlertDescription>
-        </Alert>
-      )}
 
       <DataListToolbar
         searchValue={search}
@@ -970,14 +951,6 @@ export function ChannelsPage() {
                   "Configure um destino para notificações."}
             </DialogDescription>
           </DialogHeader>
-
-          {modalMsg && (
-            <Alert
-              variant={modalMsg.type === "error" ? "destructive" : "default"}
-            >
-              <AlertDescription>{modalMsg.text}</AlertDescription>
-            </Alert>
-          )}
 
           {editing ? (
             <Tabs

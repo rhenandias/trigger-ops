@@ -1,4 +1,9 @@
 import {
+  ArtifactExtensionRule,
+  DEFAULT_ARTIFACT_EXTENSIONS,
+  DEFAULT_MAX_ARTIFACT_SIZE_MB,
+} from '../artifacts/artifact-formats.util';
+import {
   normalizeDatadogSite,
   normalizeGrafanaBaseUrl,
   normalizeN8nBaseUrl,
@@ -63,6 +68,7 @@ export function buildCredentialsPromptContext(credentials: Credential[]): string
   ];
 
   let hasSsh = false;
+  let hasPostgres = false;
 
   for (const cred of credentials) {
     if (cred.type === CredentialType.SSH) {
@@ -76,6 +82,38 @@ export function buildCredentialsPromptContext(credentials: Credential[]): string
       lines.push(
         `  - Comando pronto para acesso: \`ssh -F "$TRG_SSH_CONFIG" ${cred.slug} "<comando>"\``,
       );
+    } else if (cred.type === CredentialType.POSTGRESQL) {
+      hasPostgres = true;
+      const host = String(cred.metadata?.host || '').trim();
+      const port = String(cred.metadata?.port || '5432').trim();
+      const database = String(cred.metadata?.database || 'postgres').trim();
+      const username = String(cred.metadata?.username || 'postgres').trim();
+      const readOnly = String(cred.metadata?.readOnly ?? 'true') !== 'false';
+      const useSsh = String(cred.metadata?.useSshTunnel || 'false') === 'true';
+      const sshSlug = String(cred.metadata?.sshCredentialSlug || '').trim();
+      const detectedVer = String(cred.metadata?.detectedVersion || '').trim();
+      const slugEnv = cred.slug.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+
+      const verTag = detectedVer ? `, versão: \`PostgreSQL ${detectedVer}\`` : '';
+      const tunnelTag = useSsh
+        ? `, túnel SSH automático ativo${sshSlug ? ` via \`${sshSlug}\`` : ''}`
+        : '';
+      const accessTag = readOnly ? 'SOMENTE LEITURA' : 'LEITURA E ESCRITA';
+
+      lines.push(
+        `- **${cred.name}** (tipo: POSTGRESQL, slug/service: \`${cred.slug}\`, destino: \`${username}@${host}:${port}/${database}\`${verTag}${tunnelTag}, acesso: **${accessTag}**)`,
+      );
+      lines.push(
+        `  - Comando pronto via \`psql\` (autenticação e túnel já resolvidos via \`$PGSERVICEFILE\` + \`$PGPASSFILE\`): \`psql "service=${cred.slug}" -X -v ON_ERROR_STOP=1 -c "<SQL>"\``,
+      );
+      lines.push(
+        `  - Variável URI para scripts/drivers: \`$TRG_PG_${slugEnv}_URL\` (nunca imprima essa variável).`,
+      );
+      if (readOnly) {
+        lines.push(
+          '  - Restrição: sessão bloqueada com `default_transaction_read_only=on`. Execute apenas consultas (`SELECT`, `EXPLAIN`, metacomandos `\\d*`); nunca tente alterar `transaction_read_only` nem executar escrita/DDL.',
+        );
+      }
     } else if (cred.type === CredentialType.AWS_CLI) {
       const region = cred.metadata?.region ? `, região: \`${String(cred.metadata.region)}\`` : '';
       lines.push(`- **${cred.name}** (tipo: AWS_CLI, slug: \`${cred.slug}\`${region})`);
@@ -153,6 +191,13 @@ export function buildCredentialsPromptContext(credentials: Credential[]): string
     lines.push('');
     lines.push(
       'Nota SSH: O arquivo `$TRG_SSH_CONFIG` já contém os aliases configurados acima e `$TRG_SSH_HOSTS_JSON` contém a lista em JSON.',
+    );
+  }
+
+  if (hasPostgres) {
+    lines.push('');
+    lines.push(
+      'Nota PostgreSQL: Os arquivos `$PGSERVICEFILE` e `$PGPASSFILE` já estão configurados no ambiente e `$TRG_PG_DATABASES_JSON` contém o catálogo JSON dos bancos vinculados.',
     );
   }
 
@@ -241,6 +286,17 @@ export function buildCredentialTemplateVars(
       vars[`cred.${cred.slug}`] =
         `${cred.name} (SSH slug: ${cred.slug}, ${username}@${host}:${port})`;
       vars[`cred.${cred.slug}.host`] = host;
+    } else if (cred.type === CredentialType.POSTGRESQL) {
+      const host = String(cred.metadata?.host || '').trim();
+      const port = String(cred.metadata?.port || '5432').trim();
+      const database = String(cred.metadata?.database || 'postgres').trim();
+      const username = String(cred.metadata?.username || 'postgres').trim();
+      const readOnly = String(cred.metadata?.readOnly ?? 'true') !== 'false';
+      vars[`cred.${cred.slug}`] =
+        `${cred.name} (PostgreSQL service: ${cred.slug}, ${username}@${host}:${port}/${database}, ${readOnly ? 'somente leitura' : 'leitura/escrita'})`;
+      vars[`cred.${cred.slug}.host`] = host;
+      vars[`cred.${cred.slug}.database`] = database;
+      vars[`cred.${cred.slug}.service`] = cred.slug;
     } else {
       vars[`cred.${cred.slug}`] = `${cred.name} (${cred.type}, slug: ${cred.slug})`;
     }
@@ -282,28 +338,75 @@ export function buildWebhookPayloadContext(webhookPayload: unknown): string {
 export function buildArtifactsPromptContext(options?: {
   enabled?: boolean;
   publicByDefault?: boolean;
+  allowedExtensions?: ArtifactExtensionRule[];
+  maxFileSizeMb?: number;
 }): string {
-  if (!options?.enabled) return '';
+  if (!options?.enabled) {
+    return [
+      '[Artefatos de Execução — Geração desabilitada nesta execução]',
+      'A opção **"Habilitar geração de artefatos"** está **desativada** nesta automação/execução (`$TRG_ARTIFACTS_DIR` não está habilitado e nenhum arquivo será coletado).',
+      'Siga obrigatoriamente estas regras:',
+      '1. **Recusa obrigatória de geração/exportação de arquivos:** se a `[Instrução do Usuário]` pedir para gerar, salvar ou exportar qualquer arquivo/artefato (ex.: `.csv`, `.md`, `.json`, `.xlsx`, `.pdf`, etc.), **recuse a criação do arquivo** e informe claramente na resposta final que o arquivo não foi gerado porque a opção **"Habilitar geração de artefatos"** está desativada na aba **Geral** desta automação/Playground.',
+      '2. **Proibição de arquivos em diretórios temporários:** **não** grave arquivos para o usuário em `/tmp`, `$TRG_RUN_DIR` ou qualquer outro caminho local, pois o diretório temporário da execução é destruído automaticamente ao encerrar.',
+      '3. **Proibição de links locais:** **nunca** inclua links `file://` (como `file:///tmp/...`) ou caminhos de `/tmp/runs/...` na resposta final.',
+      '4. **Execução normal da consulta/análise:** caso a instrução peça uma consulta ou análise além da exportação do arquivo, realize a consulta normalmente e apresente os dados/resultados na resposta final em texto, recusando apenas a geração do arquivo.',
+    ].join('\n');
+  }
+
+  const allRules = options.allowedExtensions ?? DEFAULT_ARTIFACT_EXTENSIONS;
+  const enabledRules = allRules.filter((r) => r.enabled);
+  const maxMb = options.maxFileSizeMb ?? DEFAULT_MAX_ARTIFACT_SIZE_MB;
+
+  if (enabledRules.length === 0) {
+    return [
+      '[Artefatos de Execução — Nenhuma extensão permitida nas Configurações]',
+      'Embora a geração de artefatos esteja marcada nesta automação, **nenhuma extensão de arquivo está permitida atualmente** em **Configurações → Artefatos** do Trigger Ops.',
+      'Siga obrigatoriamente estas regras:',
+      '1. **Não** grave arquivos em `$TRG_ARTIFACTS_DIR`, `$TRG_RUN_DIR` ou `/tmp`, e **nunca** inclua links `file://` ou caminhos de `/tmp/runs/...` na resposta final.',
+      '2. Se a `[Instrução do Usuário]` solicitar a geração ou exportação de algum arquivo (ex.: `.md`, `.csv`, etc.), **recuse a criação do arquivo** e informe claramente na resposta final que todas as extensões de artefatos estão desabilitadas em **Configurações → Artefatos**.',
+    ].join('\n');
+  }
+
+  const extListFormatted = enabledRules.map((r) => `\`${r.ext}\` (${r.label})`).join(', ');
+  const hasMd = enabledRules.some((r) => r.ext === '.md');
+  const hasCsv = enabledRules.some((r) => r.ext === '.csv');
 
   const lines: string[] = [
-    '[Artefatos de Execução — Documentos Markdown separados da notificação]',
-    'Esta automação está configurada para gerar **artefatos Markdown (`.md`)** salvos no diretório `$TRG_ARTIFACTS_DIR`.',
+    '[Artefatos de Execução — Arquivos gerados em `$TRG_ARTIFACTS_DIR`]',
+    'Esta automação está habilitada para coletar **artefatos de execução** salvos exclusivamente no diretório `$TRG_ARTIFACTS_DIR` e disponibilizá-los automaticamente para visualização e download na aba **Artefatos** do painel.',
+    `- **Extensões permitidas atualmente:** ${extListFormatted} (limite máximo: ${maxMb} MB por arquivo).`,
     '',
-    'Siga obrigatoriamente esta separação:',
-    '1. **Resposta final (mensagem de notificação nos canais):** seja conciso, direto e fácil de ler em poucos segundos (ex.: o que ocorreu, responsável/autor, horário, possível causa e sugestão breve). Evite blocos longos de código, stack traces extensos ou despejos de logs na resposta final.',
-    '2. **Artefatos em `$TRG_ARTIFACTS_DIR`:** salve um ou mais arquivos `.md` com a análise técnica completa (explicações aprofundadas, stack traces relevantes, trechos de código, diffs sugeridos, comandos executados, tabelas comparativas, etc.).',
-    '   - Use nomes de arquivo descritivos em kebab-case terminados em `.md` (ex.: `$TRG_ARTIFACTS_DIR/analise-erro-build.md`).',
-    '   - Comece cada arquivo com um título `# Título claro` (opcionalmente precedido de frontmatter YAML com `title:` e `summary:`).',
-    '   - Os arquivos salvos em `$TRG_ARTIFACTS_DIR` serão coletados automaticamente pelo Trigger Ops ao final da execução e vinculados a um botão na notificação.',
+    'Siga obrigatoriamente estas regras:',
+    '1. **Resposta final (mensagem de notificação nos canais):** seja conciso, direto e fácil de ler em poucos segundos (o que ocorreu, resumo dos achados, causa e ação recomendada). Evite despejar tabelas extensas, dumps de dados ou blocos longos de logs na resposta final.',
   ];
 
-  if (options.publicByDefault) {
+  if (hasMd) {
     lines.push(
-      '3. **Atenção (visibilidade pública):** os artefatos desta automação serão publicados automaticamente em uma URL pública sem autenticação. **Nunca** inclua senhas, tokens, chaves privadas, segredos ou dados confidenciais nos arquivos `.md`.',
+      '2. **Relatórios técnicos em Markdown (`.md`):** utilize arquivos `.md` em `$TRG_ARTIFACTS_DIR` (ex.: `$TRG_ARTIFACTS_DIR/analise-detalhada.md`) para documentar análises aprofundadas, stack traces, queries executadas, diffs sugeridos e comparativos. Inicie com `# Título claro` (opcionalmente precedido de frontmatter YAML com `title:` e `summary:`).',
     );
   } else {
     lines.push(
-      '3. **Segurança:** nunca inclua senhas, tokens, chaves privadas ou segredos nos arquivos `.md`.',
+      '2. **Atenção:** a extensão `.md` está bloqueada no momento; não gere artefatos `.md`.',
+    );
+  }
+
+  const csvExample = hasCsv
+    ? ' (ex.: para PostgreSQL, exporte direto via `psql "service=<slug>" -X --csv -c "SELECT ..." > "$TRG_ARTIFACTS_DIR/resultado.csv"`)'
+    : '';
+
+  lines.push(
+    `3. **Exportações e outros formatos sob demanda:** gere arquivos em outros formatos habilitados (como tabelas, JSON, SQL, etc.) **somente quando a \`[Instrução do Usuário]\` solicitar ou quando a tarefa exigir explicitamente uma exportação de dados**${csvExample}. Salve sempre dentro de \`$TRG_ARTIFACTS_DIR\` (nunca na raiz de \`$TRG_RUN_DIR\` ou \`/tmp\`) com nomes descritivos em kebab-case.`,
+    '4. **Sem links `file://` temporários:** **nunca** inclua links `file:///tmp/...` nem caminhos locais de `/tmp/runs/...` na resposta final; cite apenas o nome do arquivo gerado (ex.: `customers.csv`), pois o Trigger Ops anexa o artefato automaticamente à execução.',
+    '5. **Bloqueio de extensões não permitidas:** gere arquivos em `$TRG_ARTIFACTS_DIR` **exclusivamente** nas extensões permitidas listadas acima. Se a `[Instrução do Usuário]` pedir um formato cuja extensão **não** esteja na lista acima, **recuse a criação do arquivo** (não o grave tampouco em `/tmp`) e avise claramente na resposta final que a extensão solicitada está bloqueada em **Configurações → Artefatos**.',
+  );
+
+  if (options.publicByDefault) {
+    lines.push(
+      '6. **Atenção (visibilidade pública):** os artefatos desta automação nascem com URL pública sem autenticação. **Nunca** inclua senhas, tokens, chaves privadas ou segredos nos arquivos gerados.',
+    );
+  } else {
+    lines.push(
+      '6. **Segurança:** nunca inclua senhas, tokens, chaves privadas ou segredos nos arquivos salvos em `$TRG_ARTIFACTS_DIR`.',
     );
   }
 
@@ -321,6 +424,8 @@ export function composeFinalPrompt(params: {
   webhookPayload?: unknown;
   artifactsEnabled?: boolean;
   artifactsPublicByDefault?: boolean;
+  artifactExtensions?: ArtifactExtensionRule[];
+  artifactMaxSizeMb?: number;
   extraVars?: Record<string, unknown>;
 }): { finalPrompt: string; credentialsContext: string } {
   const {
@@ -334,6 +439,8 @@ export function composeFinalPrompt(params: {
     webhookPayload,
     artifactsEnabled = false,
     artifactsPublicByDefault = false,
+    artifactExtensions,
+    artifactMaxSizeMb,
     extraVars = {},
   } = params;
 
@@ -355,6 +462,8 @@ export function composeFinalPrompt(params: {
   const artifactsBlock = buildArtifactsPromptContext({
     enabled: artifactsEnabled,
     publicByDefault: artifactsPublicByDefault,
+    allowedExtensions: artifactExtensions,
+    maxFileSizeMb: artifactMaxSizeMb,
   });
   const webhookBlock = buildWebhookPayloadContext(webhookPayload);
   const credentialsContext = [credsBlock, reposBlock, channelsBlock, artifactsBlock, webhookBlock]

@@ -22,7 +22,7 @@ function buildSystemPrompt(workingDir: string, enableTools: boolean): string {
   if (enableTools) {
     base.push(
       `Você tem acesso a ferramentas locais (run_shell, read_file, write_file, edit_file, list_files) executadas no diretório de trabalho "${workingDir}".`,
-      'Todas as credenciais, repositórios, variáveis $TRG_* ($TRG_RUN_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, etc.) já estão carregadas no ambiente de run_shell.',
+      'Todas as credenciais, repositórios, variáveis $TRG_* ($TRG_RUN_DIR, $TRG_ARTIFACTS_DIR, $TRG_SKIP_NOTIFY_FILE, $TRG_SSH_CONFIG, $PGSERVICEFILE, $TRG_PG_DATABASES_JSON, etc.) já estão carregadas no ambiente de run_shell.',
       'Use as ferramentas sempre que precisar coletar dados, executar comandos, inspecionar repositórios, gravar artefatos em $TRG_ARTIFACTS_DIR ou criar $TRG_SKIP_NOTIFY_FILE.',
     );
   }

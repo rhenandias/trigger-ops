@@ -30,7 +30,7 @@ import {
 } from '@/components/data-list-toolbar'
 import { LoadingState } from '@/components/loading-state'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +40,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -174,7 +175,6 @@ export function ProvidersPage() {
   const [loading, setLoading] = useState(true)
   const [scanning, setScanning] = useState(false)
   const [viewMode, setViewMode] = useViewMode('providers', 'table')
-  const [pageError, setPageError] = useState<string | null>(null)
   const { search, setSearch, filterValues, setFilterValues } =
     usePersistedListFilters('providers')
 
@@ -189,7 +189,6 @@ export function ProvidersPage() {
   const [createEnableTools, setCreateEnableTools] = useState(true)
   const [createMaxTurns, setCreateMaxTurns] = useState('25')
   const [creatingApi, setCreatingApi] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
 
   // Confirmação de exclusão de conector de API
   const [deleteTarget, setDeleteTarget] = useState<AiProviderItem | null>(null)
@@ -220,7 +219,6 @@ export function ProvidersPage() {
   const [denyText, setDenyText] = useState('')
   const [saving, setSaving] = useState(false)
   const [discovering, setDiscovering] = useState(false)
-  const [modalMsg, setModalMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
 
   // Teste rápido dentro do modal
   const [testPrompt, setTestPrompt] = useState(
@@ -238,13 +236,12 @@ export function ProvidersPage() {
 
   const loadProviders = async (silent = false) => {
     if (!silent) setLoading(true)
-    setPageError(null)
     try {
       const list = await api.listAiProviders()
       setProviders(list)
       return list
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Erro ao carregar provedores.')
+      toastError(err instanceof Error ? err.message : 'Erro ao carregar provedores.')
       return []
     } finally {
       if (!silent) setLoading(false)
@@ -296,7 +293,6 @@ export function ProvidersPage() {
     setActiveProvider(provider)
     setModalTab(resolvedTab)
     syncFormWithProvider(provider)
-    setModalMsg(null)
     setTestResult(null)
     setTerminalSession(
       !apiMode && autoTerminalAction ? { action: autoTerminalAction, key: Date.now() } : null,
@@ -319,23 +315,21 @@ export function ProvidersPage() {
     setCreateBaseUrl('')
     setCreateEnableTools(true)
     setCreateMaxTurns('25')
-    setCreateError(null)
   }
 
   const handleCreateApiProvider = async (e: FormEvent) => {
     e.preventDefault()
     if (!createDriver) return
     if (!createName.trim()) {
-      setCreateError('Informe um nome para identificar esta conexão.')
+      toastError('Informe um nome para identificar esta conexão.')
       return
     }
     if (!createApiKey.trim()) {
-      setCreateError('Informe a chave de API do provedor.')
+      toastError('Informe a chave de API do provedor.')
       return
     }
 
     setCreatingApi(true)
-    setCreateError(null)
     try {
       const created = await api.createApiAiProvider({
         name: createName.trim(),
@@ -353,14 +347,17 @@ export function ProvidersPage() {
       await loadProviders(true)
       setCreateDriver(null)
       openProviderModal(created, created.status?.authenticated ? 'config' : 'setup')
-      setModalMsg({
-        type: created.status?.authenticated ? 'ok' : 'error',
-        text: created.status?.authenticated
-          ? `Conexão criada e validada com sucesso (${created.availableModels.length} modelos descobertos).`
-          : created.status?.details || 'Conexão criada, mas a chave não pôde ser validada.',
-      })
+      if (created.status?.authenticated) {
+        toastSuccess(
+          `Conexão criada e validada com sucesso (${created.availableModels.length} modelos descobertos).`,
+        )
+      } else {
+        toastError(
+          created.status?.details || 'Conexão criada, mas a chave não pôde ser validada.',
+        )
+      }
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Erro ao criar provedor de API.')
+      toastError(err instanceof Error ? err.message : 'Erro ao criar provedor de API.')
     } finally {
       setCreatingApi(false)
     }
@@ -370,7 +367,6 @@ export function ProvidersPage() {
     e.preventDefault()
     if (!activeProvider) return
     setSavingApiConn(true)
-    setModalMsg(null)
     try {
       const payload: Record<string, unknown> = {
         name: apiNameInput.trim() || activeProvider.name,
@@ -383,17 +379,15 @@ export function ProvidersPage() {
       setActiveProvider(updated)
       syncFormWithProvider(updated)
       await loadProviders(true)
-      setModalMsg({
-        type: updated.status?.authenticated ? 'ok' : 'error',
-        text: updated.status?.authenticated
-          ? 'Conexão atualizada e chave validada com sucesso.'
-          : updated.status?.details || 'Configuração salva, mas a validação da chave falhou.',
-      })
+      if (updated.status?.authenticated) {
+        toastSuccess('Conexão atualizada e chave validada com sucesso.')
+      } else {
+        toastError(
+          updated.status?.details || 'Configuração salva, mas a validação da chave falhou.',
+        )
+      }
     } catch (err) {
-      setModalMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao atualizar conexão de API.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao atualizar conexão de API.')
     } finally {
       setSavingApiConn(false)
     }
@@ -402,7 +396,6 @@ export function ProvidersPage() {
   const handleConfirmDeleteApiProvider = async () => {
     if (!deleteTarget) return
     setDeleting(true)
-    setPageError(null)
     try {
       await api.deleteAiProvider(deleteTarget.slug)
       if (activeProvider?.slug === deleteTarget.slug) {
@@ -410,8 +403,9 @@ export function ProvidersPage() {
       }
       setDeleteTarget(null)
       await loadProviders(true)
+      toastSuccess('Provedor removido com sucesso.')
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Erro ao excluir provedor de API.')
+      toastError(err instanceof Error ? err.message : 'Erro ao excluir provedor de API.')
     } finally {
       setDeleting(false)
     }
@@ -419,7 +413,6 @@ export function ProvidersPage() {
 
   const handleScanEnvironment = async () => {
     setScanning(true)
-    setPageError(null)
     try {
       const updated = await api.scanAiProviders()
       setProviders(updated)
@@ -430,14 +423,13 @@ export function ProvidersPage() {
         }
       }
     } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Erro ao verificar o ambiente.')
+      toastError(err instanceof Error ? err.message : 'Erro ao verificar o ambiente.')
     } finally {
       setScanning(false)
     }
   }
 
   const startCliAction = (action: CliTerminalAction) => {
-    setModalMsg(null)
     setModalTab('setup')
     setTerminalSession({ action, key: Date.now() })
   }
@@ -456,17 +448,13 @@ export function ProvidersPage() {
     if (exitCode === 0) {
       const currentAction = terminalSession?.action
       if (currentAction === 'install') {
-        setModalMsg({
-          type: 'ok',
-          text: 'CLI instalado com sucesso. Agora clique em "Autenticar conta" para conectar suas credenciais.',
-        })
+        toastSuccess(
+          'CLI instalado com sucesso. Agora clique em "Autenticar conta" para conectar suas credenciais.',
+        )
       } else if (currentAction === 'update') {
-        setModalMsg({ type: 'ok', text: 'CLI atualizado com sucesso.' })
+        toastSuccess('CLI atualizado com sucesso.')
       } else if (currentAction === 'login') {
-        setModalMsg({
-          type: 'ok',
-          text: 'Autenticação concluída e catálogo de modelos atualizado.',
-        })
+        toastSuccess('Autenticação concluída e catálogo de modelos atualizado.')
       }
     }
   }
@@ -474,24 +462,19 @@ export function ProvidersPage() {
   const handleLogoutProvider = async () => {
     if (!activeProvider) return
     setLoggingOut(true)
-    setModalMsg(null)
     setTerminalSession(null)
     try {
       const updated = await api.logoutAiProvider(activeProvider.slug)
       setActiveProvider(updated)
       syncFormWithProvider(updated)
       await loadProviders(true)
-      setModalMsg({
-        type: 'ok',
-        text: isApiDriver(activeProvider.driver, activeProvider.connectionType)
+      toastSuccess(
+        isApiDriver(activeProvider.driver, activeProvider.connectionType)
           ? 'Chave de API removida desta conexão.'
           : 'Sessão desconectada do ambiente.',
-      })
+      )
     } catch (err) {
-      setModalMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao desconectar provedor.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao desconectar provedor.')
     } finally {
       setLoggingOut(false)
     }
@@ -500,7 +483,6 @@ export function ProvidersPage() {
   const handleDiscoverModels = async () => {
     if (!activeProvider) return
     setDiscovering(true)
-    setModalMsg(null)
     try {
       const res = await api.discoverAiModels(activeProvider.slug)
       const list = await loadProviders(true)
@@ -511,17 +493,13 @@ export function ProvidersPage() {
           setDefaultModel(refreshed.defaultModel || refreshed.availableModels[0] || '')
         }
       }
-      setModalMsg({
-        type: 'ok',
-        text: res.discoveredLive
+      toastSuccess(
+        res.discoveredLive
           ? `${res.models.length} modelos atualizados com sucesso.`
           : 'Lista padrão mantida.',
-      })
+      )
     } catch (err) {
-      setModalMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao descobrir modelos.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao descobrir modelos.')
     } finally {
       setDiscovering(false)
     }
@@ -531,7 +509,6 @@ export function ProvidersPage() {
     e.preventDefault()
     if (!activeProvider) return
     setSaving(true)
-    setModalMsg(null)
     try {
       const apiMode = isApiDriver(activeProvider.driver, activeProvider.connectionType)
       const settingsPayload: Record<string, unknown> = {
@@ -563,12 +540,9 @@ export function ProvidersPage() {
       const list = await loadProviders(true)
       const refreshed = list.find((p) => p.slug === activeProvider.slug)
       if (refreshed) setActiveProvider(refreshed)
-      setModalMsg({ type: 'ok', text: 'Configurações salvas com sucesso.' })
+      toastSuccess('Configurações salvas com sucesso.')
     } catch (err) {
-      setModalMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao salvar configurações.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao salvar configurações.')
     } finally {
       setSaving(false)
     }
@@ -578,7 +552,6 @@ export function ProvidersPage() {
     if (!activeProvider) return
     setTesting(true)
     setTestResult(null)
-    setModalMsg(null)
     try {
       const res = await api.testAiProvider(activeProvider.slug, {
         prompt: testPrompt,
@@ -587,10 +560,7 @@ export function ProvidersPage() {
       })
       setTestResult(res)
     } catch (err) {
-      setModalMsg({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao testar agente.',
-      })
+      toastError(err instanceof Error ? err.message : 'Erro ao testar agente.')
     } finally {
       setTesting(false)
     }
@@ -809,13 +779,6 @@ export function ProvidersPage() {
           )}
         </div>
       </div>
-
-      {pageError && (
-        <Alert variant="destructive">
-          <AlertTitle>Erro</AlertTitle>
-          <AlertDescription>{pageError}</AlertDescription>
-        </Alert>
-      )}
 
       <DataListToolbar
         searchValue={search}
@@ -1324,12 +1287,6 @@ export function ProvidersPage() {
                 </Button>
               </div>
 
-              {createError && (
-                <Alert variant="destructive">
-                  <AlertDescription>{createError}</AlertDescription>
-                </Alert>
-              )}
-
               <form onSubmit={handleCreateApiProvider} className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
@@ -1481,12 +1438,6 @@ export function ProvidersPage() {
                 </DialogDescription>
               </DialogHeader>
 
-              {modalMsg && (
-                <Alert variant={modalMsg.type === 'error' ? 'destructive' : 'default'}>
-                  <AlertDescription>{modalMsg.text}</AlertDescription>
-                </Alert>
-              )}
-
               <Tabs
                 value={modalTab}
                 onValueChange={(v) => setModalTab(v as ProviderModalTab)}
@@ -1565,20 +1516,42 @@ export function ProvidersPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                           <div className="flex flex-wrap items-center gap-2">
                             {activeProvider.hasApiKey && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={loggingOut}
-                                onClick={handleLogoutProvider}
-                              >
-                                {loggingOut ? (
-                                  <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <LogOut className="mr-2 size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                                )}
-                                Remover chave
-                              </Button>
+                              <AlertDialog>
+                                <AlertDialogTrigger
+                                  render={
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={loggingOut}
+                                    >
+                                      {loggingOut ? (
+                                        <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+                                      ) : (
+                                        <LogOut className="mr-2 size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                                      )}
+                                      Remover chave
+                                    </Button>
+                                  }
+                                />
+                                <AlertDialogContent>
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle>Remover chave de API?</AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                      A chave de API configurada em{' '}
+                                      <strong>{activeProvider.name}</strong> será removida do cofre.
+                                      Automações vinculadas a este provedor ficarão impedidas de
+                                      executar até que uma nova chave seja informada.
+                                    </AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                    <AlertDialogAction onClick={handleLogoutProvider}>
+                                      Remover chave
+                                    </AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                              </AlertDialog>
                             )}
                             <Button
                               type="button"
@@ -1644,20 +1617,43 @@ export function ProvidersPage() {
                             </Button>
 
                             {activeProvider.status.authenticated && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={loggingOut}
-                                onClick={handleLogoutProvider}
-                              >
-                                {loggingOut ? (
-                                  <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <LogOut className="mr-2 size-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                                )}
-                                Desconectar
-                              </Button>
+                              <AlertDialog>
+                                <AlertDialogTrigger
+                                  render={
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={loggingOut}
+                                    >
+                                      {loggingOut ? (
+                                        <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+                                      ) : (
+                                        <LogOut className="mr-2 size-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                                      )}
+                                      Desconectar
+                                    </Button>
+                                  }
+                                />
+                                <AlertDialogContent>
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle>
+                                      Desconectar sessão de {activeProvider.name}?
+                                    </AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                      A sessão autenticada deste CLI será removida do ambiente.
+                                      Automações vinculadas a este provedor precisarão de nova
+                                      autenticação para executar.
+                                    </AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel autoFocus>Cancelar</AlertDialogCancel>
+                                    <AlertDialogAction onClick={handleLogoutProvider}>
+                                      Desconectar
+                                    </AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                              </AlertDialog>
                             )}
                           </>
                         )}

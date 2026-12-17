@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Toaster } from '@/components/ui/toast'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider, useAuth } from '@/contexts/auth-context'
 import { BrandingProvider } from '@/contexts/branding-context'
@@ -55,8 +56,9 @@ function SetupRoute() {
 
 export function App() {
   return (
-    <TooltipProvider>
-      <BrandingProvider>
+    <Toaster>
+      <TooltipProvider>
+        <BrandingProvider>
         <AuthProvider>
           <BrowserRouter>
             <ListStateProvider>
@@ -93,8 +95,9 @@ export function App() {
             </ListStateProvider>
           </BrowserRouter>
         </AuthProvider>
-      </BrandingProvider>
-    </TooltipProvider>
+        </BrandingProvider>
+      </TooltipProvider>
+    </Toaster>
   )
 }
 

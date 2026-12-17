@@ -29,6 +29,7 @@ interface PromptContextPanelProps {
 function getCredentialToken(cred: CredentialItem, mode: ExecutionMode): string {
   if (mode === 'SCRIPT_ONLY') {
     if (cred.type === 'SSH') return `ssh -F "$TRG_SSH_CONFIG" ${cred.slug} "hostname"`
+    if (cred.type === 'POSTGRESQL') return `psql "service=${cred.slug}" -X -c "SELECT now();"`
     if (cred.type === 'AWS_CLI') return '$AWS_DEFAULT_REGION'
     if (cred.type === 'GITHUB_CLI') return '$GH_TOKEN'
     if (cred.type === 'SUPABASE_CLI') return '$SUPABASE_PROJECT_REF'
@@ -53,6 +54,8 @@ function getRepositoryToken(repo: CodeRepositoryItem, mode: ExecutionMode): stri
 const BASH_SYSTEM_VARS = [
   { label: 'Config SSH', token: '"$TRG_SSH_CONFIG"', hint: 'Arquivo ssh_config efêmero' },
   { label: 'Hosts SSH (JSON)', token: '"$TRG_SSH_HOSTS_JSON"', hint: 'Lista JSON de hosts SSH' },
+  { label: 'Services Postgres', token: '"$PGSERVICEFILE"', hint: 'Arquivo pg_service.conf efêmero' },
+  { label: 'Bancos Postgres (JSON)', token: '"$TRG_PG_DATABASES_JSON"', hint: 'Lista JSON de bancos PostgreSQL' },
   { label: 'Repositórios (JSON)', token: '"$TRG_REPOS_JSON"', hint: 'Lista JSON de repositórios vinculados' },
   { label: 'Diretório da execução', token: '"$TRG_RUN_DIR"', hint: 'Workspace temporário isolado' },
   { label: 'Suprimir notificações', token: '"$TRG_SKIP_NOTIFY_FILE"', hint: 'Crie este arquivo para não notificar canais' },

@@ -6,6 +6,7 @@ import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { Observable } from 'rxjs';
 import { Repository } from 'typeorm';
+import { ArtifactsService } from '../artifacts/artifacts.service';
 import {
   AiProvider,
   Execution,
@@ -35,6 +36,7 @@ export class ExecutionsService {
     private readonly aiProvidersRepo: Repository<AiProvider>,
     @InjectQueue('automation-executions')
     private readonly execQueue: Queue,
+    private readonly artifactsService: ArtifactsService,
     private readonly configService: ConfigService,
   ) {
     this.redisPub = this.createRedisClient();
@@ -232,30 +234,13 @@ export class ExecutionsService {
   async findOne(id: string) {
     const exec = await this.executionsRepo.findOne({
       where: { id },
-      relations: ['automation', 'deliveries', 'deliveries.channel', 'artifacts'],
+      relations: ['automation', 'deliveries', 'deliveries.channel'],
     });
     if (!exec) {
       throw new NotFoundException('Execução não encontrada.');
     }
     const appUrl = this.configService.get<string>('APP_URL', 'http://localhost:8080').replace(/\/$/, '');
-    const artifacts = [...(exec.artifacts ?? [])]
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map((a) => ({
-        id: a.id,
-        executionId: a.executionId,
-        automationId: a.automationId,
-        filename: a.filename,
-        title: a.title,
-        summary: a.summary,
-        content: a.content,
-        mimeType: a.mimeType,
-        sizeBytes: a.sizeBytes,
-        isPublic: a.isPublic,
-        publicToken: a.publicToken,
-        publicUrl: `${appUrl}/p/artifacts/${a.publicToken}`,
-        createdAt: a.createdAt,
-        updatedAt: a.updatedAt,
-      }));
+    const artifacts = await this.artifactsService.listByExecution(exec.id);
     return {
       id: exec.id,
       automationId: exec.automationId,
