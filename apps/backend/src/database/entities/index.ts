@@ -6,6 +6,7 @@ export * from './notification-channel.entity';
 export * from './automation.entity';
 export * from './execution.entity';
 export * from './execution-artifact.entity';
+export * from './attachment.entity';
 export * from './app-setting.entity';
 export * from './git-provider.entity';
 export * from './code-repository.entity';

@@ -21,6 +21,17 @@ export interface PromptRepositoryContext {
   permission: RepositoryPermission;
 }
 
+export interface PromptAttachmentContext {
+  filename: string;
+  runtimePath: string;
+  extractedTextPath?: string | null;
+  mimeType: string;
+  extension: string;
+  sizeBytes: number;
+  isBinary: boolean;
+  origin?: string;
+}
+
 export const PROMPT_ENVELOPE_SETTING_KEY = 'ai_prompt_envelope_template';
 
 export const DEFAULT_PROMPT_ENVELOPE = `{{credentials_context}}
@@ -33,7 +44,7 @@ export const PROMPT_TEMPLATE_VARIABLES = [
   {
     token: '{{credentials_context}}',
     description:
-      'Bloco gerado automaticamente com as credenciais, repositórios de código, canais e payload de webhook vinculados à automação.',
+      'Bloco gerado automaticamente com as credenciais, repositórios de código, anexos de entrada, canais e payload de webhook vinculados à automação.',
   },
   {
     token: '{{user_prompt}}',
@@ -335,6 +346,50 @@ export function buildWebhookPayloadContext(webhookPayload: unknown): string {
   ].join('\n');
 }
 
+function formatAttachmentBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function buildAttachmentsPromptContext(attachments: PromptAttachmentContext[]): string {
+  if (!attachments || attachments.length === 0) return '';
+
+  const lines: string[] = [
+    '[Anexos de Entrada disponíveis em `$TRG_ATTACHMENTS_DIR`]',
+    'Os arquivos abaixo foram anexados como entrada para esta execução e já estão disponíveis localmente no diretório `$TRG_ATTACHMENTS_DIR` (catálogo completo também em `$TRG_ATTACHMENTS_JSON`):',
+    '',
+  ];
+
+  for (const att of attachments) {
+    const originTag =
+      att.origin === 'AUTOMATION' ? 'anexo fixo da automação' : 'anexo desta execução';
+    lines.push(
+      `- **${att.filename}** (\`${att.mimeType}\`, ${formatAttachmentBytes(att.sizeBytes)}, ${originTag})`,
+    );
+    lines.push(`  - Caminho local: \`${att.runtimePath}\``);
+    if (att.extractedTextPath) {
+      lines.push(
+        `  - Conteúdo textual/tabular pré-extraído (Markdown): \`${att.extractedTextPath}\``,
+      );
+    }
+  }
+
+  lines.push('');
+  lines.push('Instruções de leitura dos anexos:');
+  lines.push(
+    '1. Utilize sua ferramenta de leitura de arquivos (`read_file` / `Read`) ou comandos em `$TRG_ATTACHMENTS_DIR` para consultar os anexos relevantes à `[Instrução do Usuário]`.',
+  );
+  lines.push(
+    '2. Para PDFs, imagens, planilhas (`.xlsx`) e documentos Word (`.docx`), `read_file` suporta leitura direta do caminho acima (e arquivos Office também possuem versão Markdown pré-extraída no caminho indicado). Em scripts/shell, `pdftotext` também está disponível no ambiente.',
+  );
+  lines.push(
+    '3. Esses arquivos são **insumos de entrada** — não os mova nem os copie para `$TRG_ARTIFACTS_DIR`, a menos que a instrução peça explicitamente um arquivo derivado de saída.',
+  );
+
+  return lines.join('\n');
+}
+
 export function buildArtifactsPromptContext(options?: {
   enabled?: boolean;
   publicByDefault?: boolean;
@@ -421,6 +476,7 @@ export function composeFinalPrompt(params: {
   credentials: Credential[];
   channels?: NotificationChannel[];
   repositories?: PromptRepositoryContext[];
+  attachments?: PromptAttachmentContext[];
   webhookPayload?: unknown;
   artifactsEnabled?: boolean;
   artifactsPublicByDefault?: boolean;
@@ -436,6 +492,7 @@ export function composeFinalPrompt(params: {
     credentials,
     channels = [],
     repositories = [],
+    attachments = [],
     webhookPayload,
     artifactsEnabled = false,
     artifactsPublicByDefault = false,
@@ -458,6 +515,7 @@ export function composeFinalPrompt(params: {
   const renderedUserPrompt = renderTemplateVars(userPrompt, baseVars).trim();
   const credsBlock = buildCredentialsPromptContext(credentials);
   const reposBlock = buildRepositoriesPromptContext(repositories);
+  const attachmentsBlock = buildAttachmentsPromptContext(attachments);
   const channelsBlock = buildChannelsPromptContext(channels);
   const artifactsBlock = buildArtifactsPromptContext({
     enabled: artifactsEnabled,
@@ -466,7 +524,14 @@ export function composeFinalPrompt(params: {
     maxFileSizeMb: artifactMaxSizeMb,
   });
   const webhookBlock = buildWebhookPayloadContext(webhookPayload);
-  const credentialsContext = [credsBlock, reposBlock, channelsBlock, artifactsBlock, webhookBlock]
+  const credentialsContext = [
+    credsBlock,
+    reposBlock,
+    attachmentsBlock,
+    channelsBlock,
+    artifactsBlock,
+    webhookBlock,
+  ]
     .filter(Boolean)
     .join('\n\n');
   const effectiveEnvelope = (envelopeTemplate || DEFAULT_PROMPT_ENVELOPE).trim();

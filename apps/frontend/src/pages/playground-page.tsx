@@ -16,6 +16,7 @@ import {
   Globe,
   Info,
   Loader2,
+  Paperclip,
   Play,
   Plus,
   RotateCcw,
@@ -27,6 +28,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { AttachmentsUploader } from '@/components/attachments-uploader'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
 import {
@@ -87,6 +89,7 @@ import { useAuth } from '@/contexts/auth-context'
 import {
   api,
   type AiProviderItem,
+  type AttachmentItem,
   type AutomationItem,
   type CodeRepositoryItem,
   type CredentialItem,
@@ -231,6 +234,7 @@ export interface PlaygroundDraftState {
   repositoryAccessMode: RepositoryAccessMode
   defaultRepositoryPermission: RepositoryPermission
   repositoryBindings: Record<string, RepositoryPermission>
+  attachments: AttachmentItem[]
   artifactsEnabled: boolean
   artifactsPublicByDefault: boolean
   webhookPayloadText: string
@@ -252,6 +256,7 @@ const DEFAULT_DRAFT: PlaygroundDraftState = {
   repositoryAccessMode: 'NONE',
   defaultRepositoryPermission: 'READ_ONLY',
   repositoryBindings: {},
+  attachments: [],
   artifactsEnabled: false,
   artifactsPublicByDefault: false,
   webhookPayloadText: '',
@@ -273,6 +278,9 @@ function loadStoredDraft(): PlaygroundDraftState {
         parsed.repositoryBindings && typeof parsed.repositoryBindings === 'object'
           ? parsed.repositoryBindings
           : {},
+      attachments: Array.isArray(parsed.attachments)
+        ? parsed.attachments.filter((a) => a && a.id && a.storedInContainer !== false)
+        : [],
       customArgs: Array.isArray(parsed.customArgs) ? parsed.customArgs : [],
     }
   } catch {
@@ -283,6 +291,7 @@ function loadStoredDraft(): PlaygroundDraftState {
 function buildDraftFromConfig(
   cfg: PlaygroundConfigPayload,
   inputArgs?: Record<string, unknown>,
+  attachments?: AttachmentItem[],
 ): PlaygroundDraftState {
   const repoBindings: Record<string, RepositoryPermission> = {}
   for (const b of cfg.repositoryBindings ?? []) {
@@ -325,6 +334,7 @@ function buildDraftFromConfig(
     repositoryAccessMode: cfg.repositoryAccessMode ?? 'NONE',
     defaultRepositoryPermission: cfg.defaultRepositoryPermission ?? 'READ_ONLY',
     repositoryBindings: repoBindings,
+    attachments: (attachments ?? []).filter((a) => a.storedInContainer !== false),
     artifactsEnabled: Boolean(cfg.artifactsEnabled),
     artifactsPublicByDefault: Boolean(cfg.artifactsEnabled && cfg.artifactsPublicByDefault),
     webhookPayloadText,
@@ -333,24 +343,28 @@ function buildDraftFromConfig(
 }
 
 function buildDraftFromAutomation(auto: AutomationItem): PlaygroundDraftState {
-  return buildDraftFromConfig({
-    title: `${auto.name} (Playground)`,
-    executionMode: auto.executionMode,
-    scriptContent: auto.scriptContent,
-    promptTemplate: auto.promptTemplate,
-    timeoutSec: auto.timeoutSec,
-    aiProviderId: auto.aiProviderId,
-    aiModel: auto.aiModel,
-    aiOptions: auto.aiOptions,
-    credentialIds: auto.credentialIds,
-    tagFilters: auto.tagFilters,
-    channelIds: auto.channelIds,
-    repositoryAccessMode: auto.repositoryAccessMode,
-    defaultRepositoryPermission: auto.defaultRepositoryPermission,
-    repositoryBindings: auto.repositoryBindings,
-    artifactsEnabled: auto.artifactsEnabled,
-    artifactsPublicByDefault: auto.artifactsPublicByDefault,
-  })
+  return buildDraftFromConfig(
+    {
+      title: `${auto.name} (Playground)`,
+      executionMode: auto.executionMode,
+      scriptContent: auto.scriptContent,
+      promptTemplate: auto.promptTemplate,
+      timeoutSec: auto.timeoutSec,
+      aiProviderId: auto.aiProviderId,
+      aiModel: auto.aiModel,
+      aiOptions: auto.aiOptions,
+      credentialIds: auto.credentialIds,
+      tagFilters: auto.tagFilters,
+      channelIds: auto.channelIds,
+      repositoryAccessMode: auto.repositoryAccessMode,
+      defaultRepositoryPermission: auto.defaultRepositoryPermission,
+      repositoryBindings: auto.repositoryBindings,
+      artifactsEnabled: auto.artifactsEnabled,
+      artifactsPublicByDefault: auto.artifactsPublicByDefault,
+    },
+    undefined,
+    auto.attachments,
+  )
 }
 
 export function PlaygroundPage() {
@@ -457,13 +471,20 @@ export function PlaygroundPage() {
       | {
           playgroundConfig?: PlaygroundConfigPayload
           inputArgs?: Record<string, unknown>
+          attachments?: AttachmentItem[]
           automation?: AutomationItem
         }
       | null
     if (!navState) return
 
     if (navState.playgroundConfig) {
-      setDraft(buildDraftFromConfig(navState.playgroundConfig, navState.inputArgs))
+      setDraft(
+        buildDraftFromConfig(
+          navState.playgroundConfig,
+          navState.inputArgs,
+          navState.attachments,
+        ),
+      )
       navigate(location.pathname, { replace: true, state: null })
     } else if (navState.automation) {
       setDraft(buildDraftFromAutomation(navState.automation))
@@ -521,6 +542,17 @@ export function PlaygroundPage() {
               if (!closed) {
                 setExecutionDetail(data)
                 setOutputTab('response')
+                const purgedIds = new Set(
+                  (data.attachments ?? [])
+                    .filter((a) => a.ephemeralPurged || !a.storedInContainer)
+                    .map((a) => a.id),
+                )
+                if (purgedIds.size > 0) {
+                  setDraft((prev) => ({
+                    ...prev,
+                    attachments: prev.attachments.filter((a) => !purgedIds.has(a.id)),
+                  }))
+                }
               }
             })
             .catch(() => undefined)
@@ -788,6 +820,7 @@ export function PlaygroundPage() {
             : [],
         automationName: draft.title.trim() || 'Playground',
         automationSlug: 'playground',
+        attachmentIds: draft.attachments.map((a) => a.id),
         artifactsEnabled: draft.artifactsEnabled,
         artifactsPublicByDefault: draft.artifactsEnabled
           ? draft.artifactsPublicByDefault
@@ -887,6 +920,7 @@ export function PlaygroundPage() {
         artifactsPublicByDefault: Boolean(
           draft.artifactsEnabled && draft.artifactsPublicByDefault,
         ),
+        attachmentIds: draft.attachments.map((a) => a.id),
         inputArgs,
       })
 
@@ -982,6 +1016,7 @@ export function PlaygroundPage() {
         artifactsPublicByDefault: Boolean(
           draft.artifactsEnabled && draft.artifactsPublicByDefault,
         ),
+        attachmentIds: draft.attachments.map((a) => a.id),
       })
       setAutomations((prev) => [created, ...prev])
       setSaveDialogOpen(false)
@@ -1157,7 +1192,14 @@ export function PlaygroundPage() {
                     </Badge>
                   )}
                 </TabsTrigger>
-                <TabsTrigger value="inputs">Entrada</TabsTrigger>
+                <TabsTrigger value="inputs" className="gap-1.5">
+                  Entrada
+                  {draft.attachments.length > 0 && (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      {draft.attachments.length}
+                    </Badge>
+                  )}
+                </TabsTrigger>
               </TabsList>
 
               {/* ABA 1: PROMPT / SCRIPT */}
@@ -1189,12 +1231,10 @@ export function PlaygroundPage() {
                                 Injeção automática de credenciais
                               </p>
                               <p className="mt-1 text-muted-foreground">
-                                As credenciais vinculadas ficam disponíveis
-                                automaticamente no ambiente de execução (ex:{' '}
-                                <code>$TRG_SSH_CONFIG</code>,{' '}
-                                <code>$TRG_SSH_HOSTS_JSON</code>). Arraste ou
-                                clique nos itens do painel ao lado para inserir
-                                no script.
+                                As credenciais e recursos vinculados ficam
+                                disponíveis automaticamente no ambiente de
+                                execução. Arraste ou clique nos itens do painel
+                                ao lado para inserir no script.
                               </p>
                             </PopoverContent>
                           </Popover>
@@ -1310,9 +1350,11 @@ export function PlaygroundPage() {
                       linkedCredentials={linkedCredentials}
                       linkedChannels={linkedChannels}
                       linkedRepositories={linkedRepositories}
+                      linkedAttachments={draft.attachments}
                       repositoryAccessMode={draft.repositoryAccessMode}
                       onInsertToken={handleInsertToken}
                       onGoToResources={() => setConfigTab('resources')}
+                      onGoToAttachments={() => setConfigTab('inputs')}
                       disabled={!canExecute}
                     />
                   </div>
@@ -1970,13 +2012,22 @@ export function PlaygroundPage() {
 
               {/* ABA 5: ENTRADA / SIMULAÇÃO (reflexo de Gatilhos) */}
               <TabsContent value="inputs" className="mt-4 space-y-5">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label>Variáveis de entrada (inputArgs)</Label>
+                <AttachmentsUploader
+                  attachments={draft.attachments}
+                  onChange={(next) => updateDraft('attachments', next)}
+                  scope="EXECUTION"
+                  disabled={!canExecute}
+                  label="Anexos de entrada para o agente"
+                  description="Arquivos disponibilizados ao agente durante a execução (com suporte a PDFs, imagens, planilhas Excel, documentos Word, CSV, JSON e texto)."
+                />
+
+                <div className="space-y-2.5 rounded-md border p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <Label>Variáveis de entrada</Label>
                       <p className="text-xs text-muted-foreground">
-                        Injetadas no prompt como <code>{'{{chave}}'}</code> e no Bash como{' '}
-                        <code>$TRG_ARG_CHAVE</code>.
+                        Valores dinâmicos que podem ser referenciados no prompt usando{' '}
+                        <code>{'{{chave}}'}</code>.
                       </p>
                     </div>
                     <Button
@@ -1997,7 +2048,7 @@ export function PlaygroundPage() {
                   </div>
 
                   {draft.customArgs.length === 0 ? (
-                    <p className="rounded-lg border border-dashed p-3 text-center text-xs text-muted-foreground">
+                    <p className="rounded-md border border-dashed bg-background/50 p-3 text-center text-xs text-muted-foreground">
                       Nenhuma variável de entrada definida.
                     </p>
                   ) : (
@@ -2047,19 +2098,20 @@ export function PlaygroundPage() {
                   )}
                 </div>
 
-                <div className="space-y-1.5 border-t pt-4">
-                  <Label htmlFor="pg-webhook-payload">
-                    Simular payload de Webhook (opcional)
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Informe JSON ou texto livre. Ficará disponível em{' '}
-                    <code>{'{{webhook.body}}'}</code> e no arquivo{' '}
-                    <code>$TRG_WEBHOOK_PAYLOAD_FILE</code>.
-                  </p>
+                <div className="space-y-2 rounded-md border p-3">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="pg-webhook-payload">
+                      Simular payload de Webhook (opcional)
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Informe um JSON ou texto livre para simular o corpo de um evento recebido via
+                      webhook (referenciável no prompt como <code>{'{{webhook.body}}'}</code>).
+                    </p>
+                  </div>
                   <Textarea
                     id="pg-webhook-payload"
                     rows={6}
-                    className="font-mono text-xs"
+                    className="bg-background/50 font-mono text-xs"
                     placeholder='{"event": "alert", "service": "api-prod", "severity": "high"}'
                     value={draft.webhookPayloadText}
                     onChange={(e) => updateDraft('webhookPayloadText', e.target.value)}

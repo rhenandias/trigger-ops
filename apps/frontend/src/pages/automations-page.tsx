@@ -12,6 +12,7 @@ import {
   KeyRound,
   Loader2,
   MessageSquare,
+  Paperclip,
   Play,
   Plus,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   Trash2,
   Webhook,
 } from "lucide-react";
+import { AttachmentsUploader } from "@/components/attachments-uploader";
 import { CategoryCombobox } from "@/components/category-combobox";
 import { CronScheduleBuilder } from "@/components/cron-schedule-builder";
 import {
@@ -95,6 +97,7 @@ import { useRowSelection } from "@/hooks/use-row-selection";
 import { isApiDriver } from "@/lib/ai-provider-catalog";
 import {
   api,
+  type AttachmentItem,
   type AutomationItem,
   type AiProviderItem,
   type CodeRepositoryItem,
@@ -205,6 +208,9 @@ export function AutomationsPage() {
   const [selectedRepoBindings, setSelectedRepoBindings] = useState<
     Record<string, RepositoryPermission>
   >({});
+  const [selectedAttachments, setSelectedAttachments] = useState<
+    AttachmentItem[]
+  >([]);
   const [artifactsEnabled, setArtifactsEnabled] = useState(false);
   const [artifactsPublicByDefault, setArtifactsPublicByDefault] = useState(false);
   const [credSearch, setCredSearch] = useState("");
@@ -237,6 +243,7 @@ export function AutomationsPage() {
   // Modal Executar (Play)
   const [playCard, setPlayCard] = useState<AutomationItem | null>(null);
   const [playArgs, setPlayArgs] = useState<Record<string, string>>({});
+  const [playAttachments, setPlayAttachments] = useState<AttachmentItem[]>([]);
   const [running, setRunning] = useState(false);
 
   // Modal Pré-visualização do Prompt Final
@@ -596,6 +603,9 @@ export function AutomationsPage() {
       repoMap[b.repositoryId] = b.permission || "READ_ONLY";
     }
     setSelectedRepoBindings(repoMap);
+    setSelectedAttachments(
+      (card.attachments || []).filter((a) => a.storedInContainer !== false),
+    );
     setArtifactsEnabled(Boolean(card.artifactsEnabled));
     setArtifactsPublicByDefault(
       Boolean(card.artifactsEnabled && card.artifactsPublicByDefault),
@@ -637,6 +647,7 @@ export function AutomationsPage() {
     setRepositoryAccessMode("NONE");
     setDefaultRepositoryPermission("READ_ONLY");
     setSelectedRepoBindings({});
+    setSelectedAttachments([]);
     setCredSearch("");
     setCredTypeFilter("ALL");
     setChannelSearch("");
@@ -814,6 +825,7 @@ export function AutomationsPage() {
       tagFilters: editing?.tagFilters ?? [],
       artifactsEnabled,
       artifactsPublicByDefault: artifactsEnabled ? artifactsPublicByDefault : false,
+      attachmentIds: selectedAttachments.map((a) => a.id),
       cronEnabled,
       cronExpression: cronEnabled ? cronExpression.trim() || null : cronExpression.trim() || null,
       cronTimezone,
@@ -851,6 +863,7 @@ export function AutomationsPage() {
       defaults[arg.name] = arg.default !== undefined ? String(arg.default) : "";
     }
     setPlayArgs(defaults);
+    setPlayAttachments([]);
     setPlayCard(card);
   };
 
@@ -859,8 +872,13 @@ export function AutomationsPage() {
     if (!playCard) return;
     setRunning(true);
     try {
-      const res = await api.runAutomation(playCard.id, playArgs);
+      const res = await api.runAutomation(
+        playCard.id,
+        playArgs,
+        playAttachments.map((a) => a.id),
+      );
       setPlayCard(null);
+      setPlayAttachments([]);
       setEditorOpen(false);
       navigate(`/executions/${res.executionId}`, {
         state: buildDetailNavState("/automations", "Automações"),
@@ -951,6 +969,7 @@ export function AutomationsPage() {
             : [],
         automationName: name || "Nova Automação",
         automationSlug: slug || "nova-automacao",
+        attachmentIds: selectedAttachments.map((a) => a.id),
         artifactsEnabled,
         artifactsPublicByDefault: artifactsEnabled ? artifactsPublicByDefault : false,
       });
@@ -1668,12 +1687,10 @@ export function AutomationsPage() {
                                 Injeção automática de credenciais
                               </p>
                               <p className="mt-1 text-muted-foreground">
-                                As credenciais vinculadas ficam disponíveis
-                                automaticamente no ambiente de execução (ex:{" "}
-                                <code>$TRG_SSH_CONFIG</code>,{" "}
-                                <code>$TRG_SSH_HOSTS_JSON</code>). Arraste ou
-                                clique nos itens do painel ao lado para inserir
-                                no script.
+                                As credenciais e recursos vinculados ficam
+                                disponíveis automaticamente no ambiente de
+                                execução. Arraste ou clique nos itens do painel
+                                ao lado para inserir no script.
                               </p>
                             </PopoverContent>
                           </Popover>
@@ -1780,6 +1797,7 @@ export function AutomationsPage() {
                     linkedCredentials={linkedCredentials}
                     linkedChannels={linkedChannels}
                     linkedRepositories={linkedRepositories}
+                    linkedAttachments={selectedAttachments}
                     repositoryAccessMode={repositoryAccessMode}
                     onInsertToken={handleInsertToken}
                     onGoToResources={() => setEditorTab("resources")}
@@ -2303,6 +2321,16 @@ export function AutomationsPage() {
                     </div>
                   )}
                 </div>
+
+                {/* Anexos fixos da Automação */}
+                <AttachmentsUploader
+                  attachments={selectedAttachments}
+                  onChange={setSelectedAttachments}
+                  scope="AUTOMATION"
+                  disabled={!canEdit}
+                  label="Anexos fixos da Automação"
+                  description="Arquivos persistidos no container e disponibilizados automaticamente ao agente em todas as execuções desta automação."
+                />
               </TabsContent>
 
               {/* ABA 4: GATILHOS (CRON + WEBHOOK) */}
@@ -2736,6 +2764,25 @@ export function AutomationsPage() {
                       )}
                     </div>
                   </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <span className="shrink-0 text-muted-foreground">Anexos fixos</span>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {!playCard.attachments || playCard.attachments.length === 0 ? (
+                        <span className="text-muted-foreground">Nenhum</span>
+                      ) : (
+                        playCard.attachments.map((att) => (
+                          <Badge
+                            key={att.id}
+                            variant="outline"
+                            className="gap-1 text-[10px]"
+                          >
+                            <Paperclip className="size-2.5" />
+                            {att.filename}
+                          </Badge>
+                        ))
+                      )}
+                    </div>
+                  </div>
                   <div className="flex items-center justify-between gap-4">
                     <span className="shrink-0 text-muted-foreground">Artefatos</span>
                     {playCard.artifactsEnabled ? (
@@ -2804,6 +2851,16 @@ export function AutomationsPage() {
                     ))}
                   </div>
                 )}
+
+                <AttachmentsUploader
+                  attachments={playAttachments}
+                  onChange={setPlayAttachments}
+                  scope="EXECUTION"
+                  deleteFromServerOnRemove
+                  compact
+                  label="Anexos adicionais para esta execução (opcional)"
+                  description="Arquivos extras enviados apenas para este disparo manual."
+                />
               </div>
             )}
 

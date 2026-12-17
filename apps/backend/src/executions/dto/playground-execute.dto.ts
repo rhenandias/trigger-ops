@@ -121,6 +121,15 @@ export class PlaygroundExecuteDto {
   @IsBoolean()
   artifactsPublicByDefault?: boolean;
 
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'IDs de arquivos de anexo enviados para esta execução do Playground',
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  attachmentIds?: string[];
+
   @ApiPropertyOptional({ description: 'Argumentos de entrada ou payload simulado (ex.: { webhook: ... })' })
   @IsOptional()
   @IsObject()
