@@ -900,20 +900,14 @@ export function RepositoryMetricsDashboard({
                   })()}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>
-                    Cada ladrilho representa um dia do calendário ({metrics.activityCalendar.startDate} até{' '}
-                    {metrics.activityCalendar.endDate})
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span>Menos</span>
-                    <span className="size-3 rounded-[3px] border border-border/50 bg-muted/70" />
-                    <span className="size-3 rounded-[3px] border border-emerald-300/80 bg-emerald-200 dark:border-emerald-800/80 dark:bg-emerald-950" />
-                    <span className="size-3 rounded-[3px] border border-emerald-500/60 bg-emerald-400/85 dark:border-emerald-700 dark:bg-emerald-800" />
-                    <span className="size-3 rounded-[3px] border border-emerald-600/80 bg-emerald-500 dark:border-emerald-500 dark:bg-emerald-600" />
-                    <span className="size-3 rounded-[3px] border border-emerald-800 bg-emerald-700 dark:border-emerald-300 dark:bg-emerald-400" />
-                    <span>Mais</span>
-                  </div>
+                <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+                  <span>Menos</span>
+                  <span className="size-3 rounded-[3px] border border-border/50 bg-muted/70" />
+                  <span className="size-3 rounded-[3px] border border-emerald-300/80 bg-emerald-200 dark:border-emerald-800/80 dark:bg-emerald-950" />
+                  <span className="size-3 rounded-[3px] border border-emerald-500/60 bg-emerald-400/85 dark:border-emerald-700 dark:bg-emerald-800" />
+                  <span className="size-3 rounded-[3px] border border-emerald-600/80 bg-emerald-500 dark:border-emerald-500 dark:bg-emerald-600" />
+                  <span className="size-3 rounded-[3px] border border-emerald-800 bg-emerald-700 dark:border-emerald-300 dark:bg-emerald-400" />
+                  <span>Mais</span>
                 </div>
               </CardContent>
             </Card>
