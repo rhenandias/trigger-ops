@@ -148,6 +148,13 @@ export function AppLayout() {
     [location.state],
   )
 
+  const isRepoGlobalMetrics = location.pathname === '/repositories/metrics'
+  const isRepoSingleMetrics = /^\/repositories\/[^/]+\/metrics$/.test(location.pathname)
+  const repoMetricsBackNav = useMemo(
+    () => resolveBackNavigation(location.state, '/repositories', 'Repositórios de Código'),
+    [location.state],
+  )
+
   const initials = (user?.name || user?.email || 'AD')
     .split(/\s+/)
     .map((part) => part[0])
@@ -277,6 +284,27 @@ export function AppLayout() {
                     <BreadcrumbSeparator />
                     <BreadcrumbItem>
                       <BreadcrumbPage>Detalhes da Execução</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : isRepoGlobalMetrics || isRepoSingleMetrics ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={
+                          <Link
+                            to={repoMetricsBackNav.returnPath}
+                            state={repoMetricsBackNav.returnState}
+                          />
+                        }
+                      >
+                        {repoMetricsBackNav.returnLabel}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>
+                        {isRepoGlobalMetrics ? 'Métricas Gerais' : 'Métricas do Repositório'}
+                      </BreadcrumbPage>
                     </BreadcrumbItem>
                   </>
                 ) : (

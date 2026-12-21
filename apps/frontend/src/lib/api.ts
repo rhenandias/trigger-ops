@@ -127,6 +127,215 @@ export interface CodeRepositoryListResponse {
   }
 }
 
+export type MetricsBranchScope = 'default' | 'all'
+export type MetricsTimelineGranularity = 'day' | 'week' | 'month'
+
+export interface RepositoryTimelinePoint {
+  date: string
+  label: string
+  commits: number
+  regularCommits: number
+  mergeCommits: number
+  insertions: number
+  deletions: number
+  authorsCount: number
+}
+
+export interface RepositoryHourBucket {
+  hour: number
+  label: string
+  commits: number
+  insertions: number
+  deletions: number
+}
+
+export interface RepositoryWeekdayBucket {
+  day: number
+  shortLabel: string
+  fullLabel: string
+  isWeekend: boolean
+  commits: number
+  insertions: number
+  deletions: number
+}
+
+export interface RepositoryPunchcardCell {
+  day: number
+  hour: number
+  commits: number
+}
+
+export interface RepositoryAuthorMetric {
+  name: string
+  email: string
+  commits: number
+  regularCommits: number
+  mergeCommits: number
+  sharePct: number
+  insertions: number
+  deletions: number
+  netLines: number
+  filesTouched: number
+  activeDays: number
+  repositoriesCount: number
+  firstCommitAt: string
+  lastCommitAt: string
+}
+
+export interface RepositoryOpenBranchMetric {
+  repositoryId: string
+  repositoryName: string
+  defaultBranch: string
+  name: string
+  shortSha: string
+  lastCommitAt: string
+  ageDays: number
+  isStale: boolean
+  isMerged: boolean
+  aheadCount: number | null
+  behindCount: number | null
+  authorName: string
+  authorEmail: string
+  subject: string
+  branchUrl: string | null
+}
+
+export interface RepositoryBreakdownMetric {
+  repositoryId: string
+  fullName: string
+  defaultBranch: string
+  language: string | null
+  lastSyncedAt: string | null
+  commits: number
+  mergeCommits: number
+  activeAuthors: number
+  insertions: number
+  deletions: number
+  openBranchesCount: number
+  staleBranchesCount: number
+  unmergedBranchesCount: number
+}
+
+export interface RepositoryHotFileMetric {
+  repositoryId: string
+  repositoryName: string
+  path: string
+  commits: number
+  insertions: number
+  deletions: number
+  churn: number
+}
+
+export interface RepositoryRecentCommitMetric {
+  repositoryId: string
+  repositoryName: string
+  sha: string
+  shortSha: string
+  authorName: string
+  authorEmail: string
+  authoredAt: string
+  committedAt: string
+  isMerge: boolean
+  subject: string
+  insertions: number
+  deletions: number
+  filesChanged: number
+  commitUrl: string | null
+}
+
+export interface RepositoryCodeReviewMetrics {
+  totalPullRequests: number
+  mergeCommitPrs: number
+  squashPrs: number
+  promotionMergesSkipped: number
+  activeReviewDays: number
+  prsPerActiveReviewDay: number
+  avgReviewInsertions: number
+  avgReviewDeletions: number
+  avgReviewLines: number
+  medianReviewLines: number
+  p90ReviewLines: number
+  avgReviewFiles: number
+  avgRawInsertions: number
+  avgRawDeletions: number
+  avgRawLines: number
+  generatedNoisePct: number
+  sizeDistribution: {
+    smallCount: number
+    mediumCount: number
+    largeCount: number
+    xlargeCount: number
+  }
+  topReviewers: Array<{
+    name: string
+    mergedCount: number
+    sharePct: number
+  }>
+}
+
+export interface RepositoryMetricsResponse {
+  scope: {
+    repositoryId: string | null
+    days: number | null
+    since: string | null
+    branchScope: MetricsBranchScope
+    timezone: string
+    excludeMerges: boolean
+    analyzedRepositoriesCount: number
+    totalReadyRepositoriesCount: number
+    truncatedHistory: boolean
+    generatedAt: string
+    repositories: Array<{
+      id: string
+      fullName: string
+      defaultBranch: string
+      language: string | null
+      status: CodeRepositoryStatus
+      lastSyncedAt: string | null
+    }>
+  }
+  summary: {
+    totalCommits: number
+    regularCommits: number
+    mergeCommits: number
+    observedMergeCommits: number
+    activeAuthors: number
+    activeDays: number
+    avgCommitsPerActiveDay: number
+    insertions: number
+    deletions: number
+    netLines: number
+    filesChanged: number
+    openBranchesCount: number
+    activeBranchesCount: number
+    staleBranchesCount: number
+    unmergedBranchesCount: number
+    mergedBranchesCount: number
+    weekendCommitsCount: number
+    weekendCommitsPct: number
+    businessHoursCommitsCount: number
+    businessHoursCommitsPct: number
+    peakHour: { hour: number; label: string; commits: number } | null
+    peakWeekday: { day: number; label: string; commits: number } | null
+  }
+  timeline: {
+    granularity: MetricsTimelineGranularity
+    points: RepositoryTimelinePoint[]
+  }
+  byHour: RepositoryHourBucket[]
+  byWeekday: RepositoryWeekdayBucket[]
+  punchcard: {
+    maxCellCommits: number
+    cells: RepositoryPunchcardCell[]
+  }
+  authors: RepositoryAuthorMetric[]
+  openBranches: RepositoryOpenBranchMetric[]
+  repositoryBreakdown: RepositoryBreakdownMetric[]
+  hotFiles: RepositoryHotFileMetric[]
+  recentCommits: RepositoryRecentCommitMetric[]
+  codeReview?: RepositoryCodeReviewMetrics
+}
+
 export interface AutomationRepositoryBinding {
   repositoryId: string
   permission: RepositoryPermission
@@ -1019,6 +1228,24 @@ export const api = {
   listRemoteRepositories: (providerId: string) =>
     request<RemoteRepositoryItem[]>(`/repositories/providers/${providerId}/remote`),
   listRepositories: () => request<CodeRepositoryListResponse>('/repositories'),
+  getRepositoryMetrics: (params?: {
+    repositoryId?: string
+    days?: number
+    branchScope?: MetricsBranchScope
+    timezone?: string
+    excludeMerges?: boolean
+  }) => {
+    const search = new URLSearchParams()
+    if (params?.days !== undefined) search.set('days', String(params.days))
+    if (params?.branchScope) search.set('branchScope', params.branchScope)
+    if (params?.timezone) search.set('timezone', params.timezone)
+    if (params?.excludeMerges) search.set('excludeMerges', 'true')
+    const qs = search.toString()
+    const basePath = params?.repositoryId
+      ? `/repositories/${encodeURIComponent(params.repositoryId)}/metrics`
+      : '/repositories/metrics'
+    return request<RepositoryMetricsResponse>(qs ? `${basePath}?${qs}` : basePath)
+  },
   addRepositories: (payload: { gitProviderId: string; externalIds: string[] }) =>
     request<{ addedCount: number; items: CodeRepositoryItem[] }>('/repositories/add', {
       method: 'POST',

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
+  BarChart3,
   Check,
   CheckCircle2,
   Copy,
@@ -9,6 +11,7 @@ import {
   FolderGit2,
   GitBranch,
   HardDrive,
+  Layers,
   Loader2,
   Lock,
   PlugZap,
@@ -170,6 +173,7 @@ function renderRepoStatusBadge(status: CodeRepositoryStatus) {
 }
 
 export function RepositoriesPage() {
+  const navigate = useNavigate()
   const { user } = useAuth()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
 
@@ -662,6 +666,29 @@ export function RepositoriesPage() {
     }
   }
 
+  const buildNavigationState = () => ({
+    fromPath: '/repositories',
+    fromLabel: 'Repositórios de Código',
+    fromListKey: 'code_repositories',
+    snapshot: {
+      search: repoSearch,
+      filterValues: repoFilters,
+      selectedIds: [...repoSelection.selectedIds],
+    },
+  })
+
+  const openRepositoryMetrics = (repoId: string) => {
+    navigate(`/repositories/${repoId}/metrics`, {
+      state: buildNavigationState(),
+    })
+  }
+
+  const openGlobalMetrics = () => {
+    navigate('/repositories/metrics', {
+      state: buildNavigationState(),
+    })
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -699,6 +726,16 @@ export function RepositoriesPage() {
           {activeTab === 'repositories' ? (
             <div className="flex flex-wrap items-center gap-2">
               <ViewModeToggle value={reposViewMode} onChange={setReposViewMode} />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={openGlobalMetrics}
+                disabled={summary.readyCount === 0}
+                title="Abrir tela separada com as métricas consolidadas de todos os repositórios clonados"
+              >
+                <Layers className="mr-1.5 size-4 text-sky-600 dark:text-sky-400" />
+                Métricas Gerais
+              </Button>
               {canEdit && (
                 <>
                   <Button
@@ -857,6 +894,16 @@ export function RepositoriesPage() {
                             </TableCell>
                             <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                               <div className="flex justify-end gap-1.5">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => openRepositoryMetrics(repo.id)}
+                                  disabled={repo.status !== 'READY' && repo.status !== 'SYNCING'}
+                                  title="Abrir métricas individuais deste repositório"
+                                >
+                                  <BarChart3 className="mr-1.5 size-3.5 text-orange-600 dark:text-orange-400" />
+                                  Métricas
+                                </Button>
                                 {canEdit && (
                                   <Button
                                     variant="outline"
@@ -995,6 +1042,15 @@ export function RepositoriesPage() {
                         <span />
                       )}
                       <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openRepositoryMetrics(repo.id)}
+                          disabled={repo.status !== 'READY' && repo.status !== 'SYNCING'}
+                        >
+                          <BarChart3 className="mr-1.5 size-3.5 text-orange-600 dark:text-orange-400" />
+                          Métricas
+                        </Button>
                         <Button size="sm" onClick={() => setDetailRepoId(repo.id)}>
                           Detalhes
                         </Button>
@@ -1411,6 +1467,21 @@ export function RepositoriesPage() {
                     Abrir no provedor
                   </a>
                 )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    const targetId = detailRepo.id
+                    setDetailRepoId(null)
+                    openRepositoryMetrics(targetId)
+                  }}
+                  disabled={
+                    detailRepo.status !== 'READY' && detailRepo.status !== 'SYNCING'
+                  }
+                >
+                  <BarChart3 className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />
+                  Métricas do Projeto
+                </Button>
                 {canEdit && (
                   <>
                     <AlertDialog>
