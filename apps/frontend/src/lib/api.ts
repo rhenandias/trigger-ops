@@ -273,6 +273,27 @@ export interface RepositoryCodeReviewMetrics {
   }>
 }
 
+export interface RepositoryCalendarDay {
+  date: string
+  weekday: number
+  commits: number
+  insertions: number
+  deletions: number
+  authorsCount: number
+}
+
+export interface RepositoryActivityCalendar {
+  startDate: string
+  endDate: string
+  totalDays: number
+  activeDays: number
+  maxDailyCommits: number
+  longestStreakDays: number
+  currentStreakDays: number
+  cappedToYear: boolean
+  days: RepositoryCalendarDay[]
+}
+
 export interface RepositoryMetricsResponse {
   scope: {
     repositoryId: string | null
@@ -334,6 +355,7 @@ export interface RepositoryMetricsResponse {
   hotFiles: RepositoryHotFileMetric[]
   recentCommits: RepositoryRecentCommitMetric[]
   codeReview?: RepositoryCodeReviewMetrics
+  activityCalendar?: RepositoryActivityCalendar
 }
 
 export interface AutomationRepositoryBinding {

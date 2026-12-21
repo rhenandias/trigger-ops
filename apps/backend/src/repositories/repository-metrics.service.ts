@@ -164,6 +164,27 @@ export interface RepositoryCodeReviewMetrics {
   }>;
 }
 
+export interface RepositoryCalendarDay {
+  date: string;
+  weekday: number;
+  commits: number;
+  insertions: number;
+  deletions: number;
+  authorsCount: number;
+}
+
+export interface RepositoryActivityCalendar {
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  activeDays: number;
+  maxDailyCommits: number;
+  longestStreakDays: number;
+  currentStreakDays: number;
+  cappedToYear: boolean;
+  days: RepositoryCalendarDay[];
+}
+
 export interface RepositoryMetricsResponse {
   scope: {
     repositoryId: string | null;
@@ -225,6 +246,7 @@ export interface RepositoryMetricsResponse {
   hotFiles: RepositoryHotFileMetric[];
   recentCommits: RepositoryRecentCommitMetric[];
   codeReview: RepositoryCodeReviewMetrics;
+  activityCalendar: RepositoryActivityCalendar;
 }
 
 interface ParsedPullRequestStat {
@@ -1245,6 +1267,143 @@ export class RepositoryMetricsService {
     return { granularity, points };
   }
 
+  private buildActivityCalendar(params: {
+    commits: Array<{
+      authorDateKey: string;
+      commitDateKey: string;
+      authorKey: string;
+      insertions: number;
+      deletions: number;
+    }>;
+    days: number | null;
+    todayDateKey: string;
+  }): RepositoryActivityCalendar {
+    const { commits, days, todayDateKey } = params;
+    const endUtc = this.parseUtcDateKey(todayDateKey);
+
+    let cappedToYear = false;
+    let spanDays: number;
+
+    if (days !== null && days > 0) {
+      if (days > 365) {
+        spanDays = 365;
+        cappedToYear = true;
+      } else {
+        spanDays = days;
+      }
+    } else {
+      spanDays = 365;
+      let minCommitKey: string | null = null;
+      for (const c of commits) {
+        if (!minCommitKey || c.authorDateKey < minCommitKey) {
+          minCommitKey = c.authorDateKey;
+        }
+      }
+      const yearStartKey = this.formatUtcDateKey(
+        new Date(endUtc.getTime() - 364 * 86_400_000),
+      );
+      if (minCommitKey && minCommitKey < yearStartKey) {
+        cappedToYear = true;
+      }
+    }
+
+    const startUtc = new Date(endUtc.getTime() - (spanDays - 1) * 86_400_000);
+    const startDateKey = this.formatUtcDateKey(startUtc);
+
+    const dayMap = new Map<
+      string,
+      {
+        weekday: number;
+        commits: number;
+        insertions: number;
+        deletions: number;
+        authors: Set<string>;
+      }
+    >();
+
+    const cursor = new Date(startUtc.getTime());
+    while (cursor.getTime() <= endUtc.getTime()) {
+      const dk = this.formatUtcDateKey(cursor);
+      dayMap.set(dk, {
+        weekday: cursor.getUTCDay(),
+        commits: 0,
+        insertions: 0,
+        deletions: 0,
+        authors: new Set<string>(),
+      });
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    for (const c of commits) {
+      const targetKey =
+        c.authorDateKey >= startDateKey && c.authorDateKey <= todayDateKey
+          ? c.authorDateKey
+          : c.commitDateKey >= startDateKey && c.commitDateKey <= todayDateKey
+            ? c.commitDateKey
+            : null;
+      if (!targetKey) continue;
+      const bucket = dayMap.get(targetKey);
+      if (!bucket) continue;
+      bucket.commits += 1;
+      bucket.insertions += c.insertions;
+      bucket.deletions += c.deletions;
+      bucket.authors.add(c.authorKey);
+    }
+
+    const calendarDays: RepositoryCalendarDay[] = [];
+    let activeDays = 0;
+    let maxDailyCommits = 0;
+    let longestStreakDays = 0;
+    let runningStreak = 0;
+
+    for (const [date, entry] of dayMap.entries()) {
+      if (entry.commits > 0) {
+        activeDays += 1;
+        runningStreak += 1;
+        if (runningStreak > longestStreakDays) {
+          longestStreakDays = runningStreak;
+        }
+        if (entry.commits > maxDailyCommits) {
+          maxDailyCommits = entry.commits;
+        }
+      } else {
+        runningStreak = 0;
+      }
+
+      calendarDays.push({
+        date,
+        weekday: entry.weekday,
+        commits: entry.commits,
+        insertions: entry.insertions,
+        deletions: entry.deletions,
+        authorsCount: entry.authors.size,
+      });
+    }
+
+    // Sequência atual (conta a partir de hoje; se hoje ainda está zerado, verifica a partir de ontem)
+    let currentStreakDays = 0;
+    let idx = calendarDays.length - 1;
+    if (idx >= 0 && calendarDays[idx].commits === 0) {
+      idx -= 1;
+    }
+    while (idx >= 0 && calendarDays[idx].commits > 0) {
+      currentStreakDays += 1;
+      idx -= 1;
+    }
+
+    return {
+      startDate: startDateKey,
+      endDate: todayDateKey,
+      totalDays: calendarDays.length,
+      activeDays,
+      maxDailyCommits,
+      longestStreakDays,
+      currentStreakDays,
+      cappedToYear,
+      days: calendarDays,
+    };
+  }
+
   async getMetrics(query: RepositoryMetricsQuery): Promise<RepositoryMetricsResponse> {
     const timezone = this.resolveValidTimezone(query.timezone);
     const extractParts = this.createDatePartsExtractor(timezone);
@@ -1439,6 +1598,13 @@ export class RepositoryMetricsService {
       insertions: number;
       deletions: number;
     }> = [];
+    const calendarInputs: Array<{
+      authorDateKey: string;
+      commitDateKey: string;
+      authorKey: string;
+      insertions: number;
+      deletions: number;
+    }> = [];
 
     let totalInsertions = 0;
     let totalDeletions = 0;
@@ -1544,6 +1710,13 @@ export class RepositoryMetricsService {
         dateKey: commitLocal.dateKey,
         authorKey,
         isMerge: c.isMerge,
+        insertions: c.insertions,
+        deletions: c.deletions,
+      });
+      calendarInputs.push({
+        authorDateKey: authorLocal.dateKey,
+        commitDateKey: commitLocal.dateKey,
+        authorKey,
         insertions: c.insertions,
         deletions: c.deletions,
       });
@@ -1653,6 +1826,12 @@ export class RepositoryMetricsService {
       extractParts,
     );
 
+    const activityCalendar = this.buildActivityCalendar({
+      commits: calendarInputs,
+      days,
+      todayDateKey: todayParts.dateKey,
+    });
+
     const activeDays = globalActiveDaysSet.size;
 
     return {
@@ -1718,6 +1897,7 @@ export class RepositoryMetricsService {
       hotFiles,
       recentCommits,
       codeReview,
+      activityCalendar,
     };
   }
 }
