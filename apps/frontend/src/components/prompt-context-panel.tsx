@@ -1,6 +1,21 @@
-import { FolderGit2, GripVertical, KeyRound, MessageSquare, Paperclip, Terminal } from 'lucide-react'
+import {
+  FolderGit2,
+  GripVertical,
+  KeyRound,
+  MessageSquare,
+  PanelRightClose,
+  PanelRightOpen,
+  Paperclip,
+  Terminal,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 import type {
   AttachmentItem,
   CodeRepositoryItem,
@@ -26,7 +41,54 @@ interface PromptContextPanelProps {
   onInsertToken: (token: string) => void
   onGoToResources: () => void
   onGoToAttachments?: () => void
+  onCollapse?: () => void
   disabled?: boolean
+}
+
+export function PromptContextToggleButton({
+  open,
+  onToggle,
+  count = 0,
+  className,
+}: {
+  open: boolean
+  onToggle: () => void
+  count?: number
+  className?: string
+}) {
+  if (open) return null
+
+  const label = 'Exibir recursos disponíveis para inserir no cursor'
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={false}
+            aria-label={label}
+            onClick={onToggle}
+            className={cn('h-7 gap-1.5 px-2.5 text-xs', className)}
+          />
+        }
+      >
+        <PanelRightOpen
+          className="size-3.5 text-sky-600 dark:text-sky-400"
+          aria-hidden="true"
+        />
+        <span>Recursos</span>
+        {count > 0 && (
+          <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px]">
+            {count}
+          </Badge>
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
 }
 
 function getCredentialToken(cred: CredentialItem, mode: ExecutionMode): string {
@@ -77,6 +139,7 @@ export function PromptContextPanel({
   onInsertToken,
   onGoToResources,
   onGoToAttachments,
+  onCollapse,
   disabled = false,
 }: PromptContextPanelProps) {
   const handleDragStart = (e: React.DragEvent, token: string) => {
@@ -86,13 +149,34 @@ export function PromptContextPanel({
 
   return (
     <aside className="flex max-h-[430px] flex-col rounded-lg border bg-muted/25 p-3">
-      <div className="shrink-0 pb-2.5">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Recursos disponíveis
-        </h4>
-        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-          Arraste para o editor ou clique para inserir no cursor.
-        </p>
+      <div className="flex shrink-0 items-start justify-between gap-2 pb-2.5">
+        <div className="min-w-0">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Recursos disponíveis
+          </h4>
+          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+            Arraste para o editor ou clique para inserir no cursor.
+          </p>
+        </div>
+        {onCollapse && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={onCollapse}
+                  aria-label="Ocultar painel de recursos disponíveis"
+                  className="-mt-0.5 -mr-1 shrink-0 text-muted-foreground hover:text-foreground"
+                />
+              }
+            >
+              <PanelRightClose className="size-4" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent>Ocultar painel</TooltipContent>
+          </Tooltip>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">

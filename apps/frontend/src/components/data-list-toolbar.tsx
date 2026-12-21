@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { Filter, Search, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -53,6 +53,7 @@ export interface DataListToolbarProps {
   filterDescription?: string
   selectedCount?: number
   onClearSelection?: () => void
+  toolbarActions?: ReactNode
   className?: string
 }
 
@@ -160,6 +161,7 @@ export function DataListToolbar({
   filterDescription,
   selectedCount = 0,
   onClearSelection,
+  toolbarActions,
   className,
 }: DataListToolbarProps) {
   const idPrefix = useId()
@@ -318,35 +320,39 @@ export function DataListToolbar({
           </div>
         )}
 
-        <div className="relative w-full sm:ml-auto sm:w-72 md:w-80">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            value={searchValue}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={searchPlaceholder}
-            aria-label={searchAriaLabel || searchPlaceholder}
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            className={cn(
-              'pl-8 [&::-webkit-search-cancel-button]:hidden',
-              searchValue ? 'pr-8' : '',
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+          {toolbarActions}
+
+          <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-initial md:w-80">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={searchValue}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={searchPlaceholder}
+              aria-label={searchAriaLabel || searchPlaceholder}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              className={cn(
+                'pl-8 [&::-webkit-search-cancel-button]:hidden',
+                searchValue ? 'pr-8' : '',
+              )}
+            />
+            {searchValue && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Limpar busca"
+                className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
             )}
-          />
-          {searchValue && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Limpar busca"
-              className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          )}
+          </div>
         </div>
       </search>
 

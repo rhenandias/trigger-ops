@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { ChannelCatalogDialog } from "@/components/channel-catalog-dialog";
 import { ChannelIntegrationIcon } from "@/lib/channel-catalog";
+import { BulkDeleteActionsMenu } from "@/components/bulk-actions-menu";
 import {
   DataListToolbar,
   type FilterFieldDefinition,
@@ -231,6 +232,7 @@ export function ChannelsPage() {
     [filteredItems],
   );
   const {
+    selectedIds,
     selectedCount,
     isSelected,
     toggleOne,
@@ -238,6 +240,7 @@ export function ChannelsPage() {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   } = useRowSelection(visibleIds, "channels");
 
@@ -443,6 +446,39 @@ export function ChannelsPage() {
     }
   };
 
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    const targetIds = [...selectedIds];
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteChannel(id)),
+    );
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === "fulfilled",
+    );
+    const failedCount = targetIds.length - succeededIds.length;
+
+    if (succeededIds.length > 0) {
+      removeManySelected(succeededIds);
+      if (editing && succeededIds.includes(editing.id)) {
+        setDialogOpen(false);
+        setEditing(null);
+      }
+      await loadData();
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? "1 canal removido com sucesso."
+          : `${succeededIds.length} canais removidos com sucesso.`,
+      );
+    } else {
+      toastError(
+        `Não foi possível remover ${failedCount} de ${targetIds.length} canal(is).`,
+      );
+    }
+  };
+
   const currentTeamsMode =
     typeof formFields.mode === "string" && formFields.mode
       ? formFields.mode
@@ -636,6 +672,22 @@ export function ChannelsPage() {
         onFilterValuesChange={setFilterValues}
         selectedCount={selectedCount}
         onClearSelection={clearSelection}
+        toolbarActions={
+          canEdit ? (
+            <BulkDeleteActionsMenu
+              selectedCount={selectedCount}
+              singularLabel="canal"
+              pluralLabel="canais"
+              gender="m"
+              confirmDescription={
+                selectedCount === 1
+                  ? "O canal selecionado será removido das listagens e não receberá novas notificações."
+                  : `Os ${selectedCount} canais selecionados serão removidos das listagens e não receberão novas notificações.`
+              }
+              onConfirmDelete={handleBulkDelete}
+            />
+          ) : undefined
+        }
       />
 
       {viewMode === "table" ? (

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { CredentialCatalogDialog } from '@/components/credential-catalog-dialog'
 import { CredentialIntegrationIcon } from '@/lib/credential-catalog'
+import { BulkDeleteActionsMenu } from '@/components/bulk-actions-menu'
 import {
   DataListToolbar,
   type FilterFieldDefinition,
@@ -575,6 +576,7 @@ export function CredentialsPage() {
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
   const visibleIds = useMemo(() => filteredItems.map((item) => item.id), [filteredItems])
   const {
+    selectedIds,
     selectedCount,
     isSelected,
     toggleOne,
@@ -582,6 +584,7 @@ export function CredentialsPage() {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   } = useRowSelection(visibleIds, 'credentials')
 
@@ -743,6 +746,39 @@ export function CredentialsPage() {
     }
   }
 
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return
+    const targetIds = [...selectedIds]
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteCredential(id)),
+    )
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targetIds.length - succeededIds.length
+
+    if (succeededIds.length > 0) {
+      removeManySelected(succeededIds)
+      if (editing && succeededIds.includes(editing.id)) {
+        setDialogOpen(false)
+        setEditing(null)
+      }
+      await loadData()
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? '1 credencial removida com sucesso.'
+          : `${succeededIds.length} credenciais removidas com sucesso.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível remover ${failedCount} de ${targetIds.length} credencial(is).`,
+      )
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -772,6 +808,22 @@ export function CredentialsPage() {
         onFilterValuesChange={setFilterValues}
         selectedCount={selectedCount}
         onClearSelection={clearSelection}
+        toolbarActions={
+          canEdit ? (
+            <BulkDeleteActionsMenu
+              selectedCount={selectedCount}
+              singularLabel="credencial"
+              pluralLabel="credenciais"
+              gender="f"
+              confirmDescription={
+                selectedCount === 1
+                  ? 'A credencial selecionada será removida das listagens e deixará de ser injetada em novas execuções.'
+                  : `As ${selectedCount} credenciais selecionadas serão removidas das listagens e deixarão de ser injetadas em novas execuções.`
+              }
+              onConfirmDelete={handleBulkDelete}
+            />
+          ) : undefined
+        }
       />
 
       {viewMode === 'table' ? (

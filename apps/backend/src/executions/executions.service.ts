@@ -5,7 +5,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { Observable } from 'rxjs';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { ArtifactsService } from '../artifacts/artifacts.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import {
@@ -172,6 +172,7 @@ export class ExecutionsService {
     status?: ExecutionStatus | ExecutionStatus[];
     triggerType?: TriggerType;
     hasArtifacts?: boolean;
+    isResolved?: boolean;
     search?: string;
     limit?: number;
   }) {
@@ -207,6 +208,9 @@ export class ExecutionsService {
       qb.andWhere(
         'NOT EXISTS (SELECT 1 FROM execution_artifacts ea WHERE ea.execution_id = exec.id AND ea.deleted_at IS NULL)',
       );
+    }
+    if (typeof filters?.isResolved === 'boolean') {
+      qb.andWhere('exec.isResolved = :isResolved', { isResolved: filters.isResolved });
     }
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim().toLowerCase()}%`;
@@ -261,6 +265,9 @@ export class ExecutionsService {
       durationMs: e.durationMs,
       artifactsCount: countMap.get(e.id) ?? 0,
       attachmentsCount: attachmentCountMap.get(e.id) ?? 0,
+      isResolved: Boolean(e.isResolved),
+      resolvedAt: e.resolvedAt ?? null,
+      resolvedBy: e.resolvedBy ?? null,
       startedAt: e.startedAt,
       finishedAt: e.finishedAt,
       createdAt: e.createdAt,
@@ -301,6 +308,9 @@ export class ExecutionsService {
       finishedAt: exec.finishedAt,
       durationMs: exec.durationMs,
       createdAt: exec.createdAt,
+      isResolved: Boolean(exec.isResolved),
+      resolvedAt: exec.resolvedAt ?? null,
+      resolvedBy: exec.resolvedBy ?? null,
       publicArtifactsToken: exec.publicArtifactsToken,
       publicArtifactsUrl: exec.publicArtifactsToken
         ? `${appUrl}/p/executions/${exec.publicArtifactsToken}/artifacts`
@@ -413,6 +423,52 @@ export class ExecutionsService {
     });
   }
 
+  async updateResolution(id: string, isResolved: boolean, actor?: string) {
+    const exec = await this.executionsRepo.findOne({ where: { id } });
+    if (!exec) {
+      throw new NotFoundException('Execução não encontrada.');
+    }
+    exec.isResolved = isResolved;
+    exec.resolvedAt = isResolved ? new Date() : null;
+    exec.resolvedBy = isResolved ? (actor || 'operador') : null;
+    const saved = await this.executionsRepo.save(exec);
+    return {
+      id: saved.id,
+      isResolved: saved.isResolved,
+      resolvedAt: saved.resolvedAt,
+      resolvedBy: saved.resolvedBy,
+    };
+  }
+
+  async bulkUpdateResolution(ids: string[], isResolved: boolean, actor?: string) {
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.length === 0) {
+      return { updatedCount: 0, ids: [], isResolved, resolvedAt: null, resolvedBy: null };
+    }
+    const resolvedAt = isResolved ? new Date() : null;
+    const resolvedBy = isResolved ? (actor || 'operador') : null;
+
+    const result = await this.executionsRepo
+      .createQueryBuilder()
+      .update(Execution)
+      .set({
+        isResolved,
+        resolvedAt,
+        resolvedBy,
+      })
+      .where({ id: In(uniqueIds) })
+      .andWhere('deleted_at IS NULL')
+      .execute();
+
+    return {
+      updatedCount: result.affected ?? uniqueIds.length,
+      ids: uniqueIds,
+      isResolved,
+      resolvedAt,
+      resolvedBy,
+    };
+  }
+
   async remove(id: string) {
     const exec = await this.executionsRepo.findOne({ where: { id } });
     if (!exec) {
@@ -420,5 +476,17 @@ export class ExecutionsService {
     }
     await this.executionsRepo.softDelete(exec.id);
     return { deleted: true, id };
+  }
+
+  async bulkRemove(ids: string[]) {
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.length === 0) {
+      return { deletedCount: 0, ids: [] };
+    }
+    const result = await this.executionsRepo.softDelete({ id: In(uniqueIds) });
+    return {
+      deletedCount: result.affected ?? uniqueIds.length,
+      ids: uniqueIds,
+    };
   }
 }

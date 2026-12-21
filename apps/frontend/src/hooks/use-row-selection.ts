@@ -96,6 +96,14 @@ export function useRowSelection(visibleIds: string[], listKey?: string) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev))
   }, [])
 
+  const removeManySelected = useCallback((ids: string[]) => {
+    if (ids.length === 0) return
+    const idSet = new Set(ids)
+    setSelectedIds((prev) =>
+      prev.some((x) => idSet.has(x)) ? prev.filter((x) => !idSet.has(x)) : prev,
+    )
+  }, [])
+
   const clearSelection = useCallback(() => {
     setSelectedIds([])
   }, [])
@@ -109,6 +117,7 @@ export function useRowSelection(visibleIds: string[], listKey?: string) {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   }
 }

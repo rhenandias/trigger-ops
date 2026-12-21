@@ -1,10 +1,15 @@
-import { Body, Controller, Delete, Get, MessageEvent, Param, Post, Query, Sse } from '@nestjs/common';
+import { Body, Controller, Delete, Get, MessageEvent, Param, Patch, Post, Query, Sse } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Observable } from 'rxjs';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { ChannelsService } from '../channels/channels.service';
 import { ExecutionStatus, TriggerType, User, UserRole } from '../database/entities';
+import {
+  BulkExecutionIdsDto,
+  BulkExecutionResolutionDto,
+  UpdateExecutionResolutionDto,
+} from './dto/execution-resolution.dto';
 import { PlaygroundExecuteDto } from './dto/playground-execute.dto';
 import { ExecutionsService } from './executions.service';
 
@@ -29,6 +34,7 @@ export class ExecutionsController {
   })
   @ApiQuery({ name: 'triggerType', enum: TriggerType, required: false })
   @ApiQuery({ name: 'hasArtifacts', enum: ['true', 'false'], required: false })
+  @ApiQuery({ name: 'isResolved', enum: ['true', 'false'], required: false })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiOperation({ summary: 'Lista o histórico de execuções' })
@@ -37,6 +43,7 @@ export class ExecutionsController {
     @Query('status') status?: string | string[],
     @Query('triggerType') triggerType?: TriggerType,
     @Query('hasArtifacts') hasArtifacts?: string,
+    @Query('isResolved') isResolved?: string,
     @Query('search') search?: string,
     @Query('limit') limit?: string,
   ) {
@@ -52,6 +59,8 @@ export class ExecutionsController {
       triggerType,
       hasArtifacts:
         hasArtifacts === 'true' ? true : hasArtifacts === 'false' ? false : undefined,
+      isResolved:
+        isResolved === 'true' ? true : isResolved === 'false' ? false : undefined,
       search,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
@@ -65,6 +74,24 @@ export class ExecutionsController {
       dto,
       user?.email ?? user?.name ?? 'playground',
     );
+  }
+
+  @Patch('bulk/resolution')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Marca múltiplas execuções como resolvidas ou em aberto' })
+  bulkUpdateResolution(@Body() dto: BulkExecutionResolutionDto, @CurrentUser() user?: User) {
+    return this.executionsService.bulkUpdateResolution(
+      dto.ids,
+      dto.isResolved,
+      user?.email ?? user?.name ?? 'operador',
+    );
+  }
+
+  @Post('bulk/delete')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Remove (soft delete) múltiplas execuções selecionadas do histórico' })
+  bulkRemove(@Body() dto: BulkExecutionIdsDto) {
+    return this.executionsService.bulkRemove(dto.ids);
   }
 
   @Get(':id')
@@ -91,6 +118,21 @@ export class ExecutionsController {
   @ApiOperation({ summary: 'Reenvia manualmente a notificação de uma execução para um canal' })
   redeliver(@Param('id') id: string, @Param('channelId') channelId: string) {
     return this.channelsService.redeliver(id, channelId);
+  }
+
+  @Patch(':id/resolution')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({ summary: 'Marca uma execução como resolvida ou volta para em aberto' })
+  updateResolution(
+    @Param('id') id: string,
+    @Body() dto: UpdateExecutionResolutionDto,
+    @CurrentUser() user?: User,
+  ) {
+    return this.executionsService.updateResolution(
+      id,
+      dto.isResolved,
+      user?.email ?? user?.name ?? 'operador',
+    );
   }
 
   @Delete(':id')

@@ -25,13 +25,18 @@ import {
 import { AttachmentsUploader } from "@/components/attachments-uploader";
 import { CategoryCombobox } from "@/components/category-combobox";
 import { CronScheduleBuilder } from "@/components/cron-schedule-builder";
+import { BashScriptEditor } from "@/components/bash-script-editor";
+import { BulkDeleteActionsMenu } from "@/components/bulk-actions-menu";
 import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from "@/components/data-list-toolbar";
 import { matchesSearchQuery } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
-import { PromptContextPanel } from "@/components/prompt-context-panel";
+import {
+  PromptContextPanel,
+  PromptContextToggleButton,
+} from "@/components/prompt-context-panel";
 import { toastError, toastSuccess } from "@/components/ui/toast";
 import {
   AlertDialog,
@@ -233,6 +238,7 @@ export function AutomationsPage() {
     Partial<Record<RequiredFieldKey, string>>
   >({});
   const [isDraggingOverEditor, setIsDraggingOverEditor] = useState(false);
+  const [showResourcesPanel, setShowResourcesPanel] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const slugInputRef = useRef<HTMLInputElement | null>(null);
@@ -392,6 +398,7 @@ export function AutomationsPage() {
     [filteredCards],
   );
   const {
+    selectedIds,
     selectedCount,
     isSelected,
     toggleOne,
@@ -399,6 +406,7 @@ export function AutomationsPage() {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   } = useRowSelection(visibleCardIds, "automations");
 
@@ -924,6 +932,42 @@ export function AutomationsPage() {
     }
   };
 
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    const targetIds = [...selectedIds];
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteAutomation(id)),
+    );
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === "fulfilled",
+    );
+    const failedCount = targetIds.length - succeededIds.length;
+
+    if (succeededIds.length > 0) {
+      removeManySelected(succeededIds);
+      if (editing && succeededIds.includes(editing.id)) {
+        setEditorOpen(false);
+        setEditing(null);
+      }
+      if (playCard && succeededIds.includes(playCard.id)) {
+        setPlayCard(null);
+      }
+      await loadAll();
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? "1 automação removida com sucesso."
+          : `${succeededIds.length} automações removidas com sucesso.`,
+      );
+    } else {
+      toastError(
+        `Não foi possível remover ${failedCount} de ${targetIds.length} automação(ões).`,
+      );
+    }
+  };
+
   const toggleCredSelection = (credId: string, checked: boolean) => {
     setSelectedCredIds((prev) =>
       checked
@@ -1046,6 +1090,22 @@ export function AutomationsPage() {
             onFilterValuesChange={setListFilters}
             selectedCount={selectedCount}
             onClearSelection={clearSelection}
+            toolbarActions={
+              canEdit ? (
+                <BulkDeleteActionsMenu
+                  selectedCount={selectedCount}
+                  singularLabel="automação"
+                  pluralLabel="automações"
+                  gender="f"
+                  confirmDescription={
+                    selectedCount === 1
+                      ? "A automação selecionada será removida das listagens. O histórico anterior de execuções é preservado."
+                      : `As ${selectedCount} automações selecionadas serão removidas das listagens. O histórico anterior de execuções é preservado.`
+                  }
+                  onConfirmDelete={handleBulkDelete}
+                />
+              ) : undefined
+            }
           />
 
           {viewMode === "table" ? (
@@ -1659,43 +1719,61 @@ export function AutomationsPage() {
                 </div>
               </TabsContent>
 
-              {/* ABA 2: PROMPT / SCRIPT + PAINEL LATERAL ESTILO N8N */}
+              {/* ABA 2: PROMPT / SCRIPT + PAINEL LATERAL COLAPSÁVEL */}
               <TabsContent value="code" className="mt-4">
-                <div className="grid gap-4 md:grid-cols-[1fr_270px]">
-                  <div className="space-y-2">
+                <div
+                  className={cn(
+                    "grid gap-4",
+                    showResourcesPanel && "md:grid-cols-[minmax(0,1fr)_270px]",
+                  )}
+                >
+                  <div className="min-w-0 space-y-2">
                     {executionMode === "SCRIPT_ONLY" ? (
                       <>
-                        <div className="flex items-center gap-1.5">
-                          <Label htmlFor="card-script">Script Bash</Label>
-                          <Popover>
-                            <PopoverTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  aria-label="Informações sobre variáveis de ambiente"
-                                  className="inline-flex size-5 items-center justify-center rounded-full text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
-                                >
-                                  <Info className="size-3.5" />
-                                </button>
-                              }
-                            />
-                            <PopoverContent
-                              align="start"
-                              className="w-80 text-xs leading-relaxed"
-                            >
-                              <p className="font-medium text-foreground">
-                                Injeção automática de credenciais
-                              </p>
-                              <p className="mt-1 text-muted-foreground">
-                                As credenciais e recursos vinculados ficam
-                                disponíveis automaticamente no ambiente de
-                                execução. Arraste ou clique nos itens do painel
-                                ao lado para inserir no script.
-                              </p>
-                            </PopoverContent>
-                          </Popover>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Label htmlFor="card-script">Script Bash</Label>
+                            <Popover>
+                              <PopoverTrigger
+                                render={
+                                  <button
+                                    type="button"
+                                    aria-label="Informações sobre variáveis de ambiente"
+                                    className="inline-flex size-5 items-center justify-center rounded-full text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
+                                  >
+                                    <Info className="size-3.5" />
+                                  </button>
+                                }
+                              />
+                              <PopoverContent
+                                align="start"
+                                className="w-80 text-xs leading-relaxed"
+                              >
+                                <p className="font-medium text-foreground">
+                                  Injeção automática de credenciais
+                                </p>
+                                <p className="mt-1 text-muted-foreground">
+                                  As credenciais e recursos vinculados ficam
+                                  disponíveis automaticamente no ambiente de
+                                  execução. Caso queira posicionar variáveis
+                                  manualmente, abra o painel <strong>Recursos</strong>.
+                                </p>
+                              </PopoverContent>
+                            </Popover>
+                          </div>
+
+                          <PromptContextToggleButton
+                            open={showResourcesPanel}
+                            onToggle={() => setShowResourcesPanel((prev) => !prev)}
+                            count={
+                              linkedCredentials.length +
+                              linkedRepositories.length +
+                              selectedAttachments.length +
+                              linkedChannels.length
+                            }
+                          />
                         </div>
-                        <Textarea
+                        <BashScriptEditor
                           ref={scriptTextareaRef}
                           id="card-script"
                           value={scriptContent}
@@ -1707,19 +1785,15 @@ export function AutomationsPage() {
                           }}
                           onDragLeave={() => setIsDraggingOverEditor(false)}
                           onDrop={handleEditorDrop}
+                          isDraggingOver={isDraggingOverEditor}
                           disabled={!canEdit}
-                          className={cn(
-                            "min-h-[300px] font-mono text-xs transition-all",
-                            isDraggingOverEditor &&
-                              "border-primary ring-2 ring-primary/30",
-                          )}
                           rows={13}
-                          placeholder="#!/usr/bin/env bash"
+                          placeholder={"#!/usr/bin/env bash\nset -euo pipefail\necho 'Executando automação...'"}
                         />
                       </>
                     ) : (
                       <>
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
                             <Label htmlFor="card-prompt">
                               Prompt para o Agente de IA
@@ -1745,27 +1819,38 @@ export function AutomationsPage() {
                                 </p>
                                 <p className="mt-1 text-muted-foreground">
                                   As credenciais vinculadas em{" "}
-                                  <strong>IA & Credenciais</strong> são
-                                  injetadas automaticamente no contexto da IA —
-                                  você não precisa escrever variáveis
-                                  manualmente. Se quiser referenciar um item
-                                  específico no texto, clique ou arraste do
-                                  painel ao lado.
+                                  <strong>Recursos</strong> são injetadas
+                                  automaticamente no contexto da IA — você não
+                                  precisa escrever variáveis manualmente. Se
+                                  quiser referenciar um item específico no
+                                  texto, abra o painel <strong>Recursos</strong>.
                                 </p>
                               </PopoverContent>
                             </Popover>
                           </div>
 
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-7 px-2.5 text-xs"
-                            onClick={handleOpenPromptPreview}
-                          >
-                            <Eye className="mr-1.5 size-3.5" />
-                            Visualizar prompt final
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs"
+                              onClick={handleOpenPromptPreview}
+                            >
+                              <Eye className="mr-1.5 size-3.5" />
+                              Visualizar prompt final
+                            </Button>
+                            <PromptContextToggleButton
+                              open={showResourcesPanel}
+                              onToggle={() => setShowResourcesPanel((prev) => !prev)}
+                              count={
+                                linkedCredentials.length +
+                                linkedRepositories.length +
+                                selectedAttachments.length +
+                                linkedChannels.length
+                              }
+                            />
+                          </div>
                         </div>
                         <Textarea
                           ref={promptTextareaRef}
@@ -1792,17 +1877,20 @@ export function AutomationsPage() {
                     )}
                   </div>
 
-                  <PromptContextPanel
-                    mode={executionMode}
-                    linkedCredentials={linkedCredentials}
-                    linkedChannels={linkedChannels}
-                    linkedRepositories={linkedRepositories}
-                    linkedAttachments={selectedAttachments}
-                    repositoryAccessMode={repositoryAccessMode}
-                    onInsertToken={handleInsertToken}
-                    onGoToResources={() => setEditorTab("resources")}
-                    disabled={!canEdit}
-                  />
+                  {showResourcesPanel && (
+                    <PromptContextPanel
+                      mode={executionMode}
+                      linkedCredentials={linkedCredentials}
+                      linkedChannels={linkedChannels}
+                      linkedRepositories={linkedRepositories}
+                      linkedAttachments={selectedAttachments}
+                      repositoryAccessMode={repositoryAccessMode}
+                      onInsertToken={handleInsertToken}
+                      onGoToResources={() => setEditorTab("resources")}
+                      onCollapse={() => setShowResourcesPanel(false)}
+                      disabled={!canEdit}
+                    />
+                  )}
                 </div>
               </TabsContent>
 

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { AiProviderCatalogDialog } from '@/components/ai-provider-catalog-dialog'
 import { CliTerminalPanel } from '@/components/cli-terminal-panel'
+import { BulkDeleteActionsMenu } from '@/components/bulk-actions-menu'
 import {
   DataListToolbar,
   type FilterFieldDefinition,
@@ -398,6 +399,7 @@ export function ProvidersPage() {
     setDeleting(true)
     try {
       await api.deleteAiProvider(deleteTarget.slug)
+      removeSelected(deleteTarget.id)
       if (activeProvider?.slug === deleteTarget.slug) {
         closeProviderModal()
       }
@@ -408,6 +410,50 @@ export function ProvidersPage() {
       toastError(err instanceof Error ? err.message : 'Erro ao excluir provedor de API.')
     } finally {
       setDeleting(false)
+    }
+  }
+
+  const handleBulkDeleteApiProviders = async () => {
+    if (selectedIds.length === 0) return
+    const targetIds = [...selectedIds]
+    const providerMap = new Map(allApiProviders.map((p) => [p.id, p]))
+    const targets = targetIds
+      .map((id) => providerMap.get(id))
+      .filter((p): p is AiProviderItem => Boolean(p))
+
+    if (targets.length === 0) {
+      clearSelection()
+      return
+    }
+
+    const results = await Promise.allSettled(
+      targets.map((p) => api.deleteAiProvider(p.slug)),
+    )
+    const succeeded = targets.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targets.length - succeeded.length
+
+    if (succeeded.length > 0) {
+      const succeededIds = succeeded.map((p) => p.id)
+      const succeededSlugs = new Set(succeeded.map((p) => p.slug))
+      removeManySelected(succeededIds)
+      if (activeProvider && succeededSlugs.has(activeProvider.slug)) {
+        closeProviderModal()
+      }
+      await loadProviders(true)
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeeded.length === 1
+          ? '1 provedor de API excluído com sucesso.'
+          : `${succeeded.length} provedores de API excluídos com sucesso.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível excluir ${failedCount} de ${targets.length} provedor(es) de API.`,
+      )
     }
   }
 
@@ -656,13 +702,13 @@ export function ProvidersPage() {
 
         {apiMode && isAdmin && (
           <Button
-            size="icon-sm"
+            size="icon"
             variant="ghost"
-            className="text-muted-foreground hover:text-destructive"
             aria-label={`Excluir ${p.name}`}
+            title={`Excluir ${p.name}`}
             onClick={() => setDeleteTarget(p)}
           >
-            <Trash2 className="size-4" aria-hidden="true" />
+            <Trash2 className="size-4 text-destructive" aria-hidden="true" />
           </Button>
         )}
       </div>
@@ -740,16 +786,22 @@ export function ProvidersPage() {
   )
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
-  const visibleIds = useMemo(() => filteredProviders.map((p) => p.id), [filteredProviders])
+  const visibleApiIds = useMemo(
+    () => filteredApiProviders.map((p) => p.id),
+    [filteredApiProviders],
+  )
   const {
+    selectedIds,
     selectedCount,
     isSelected,
     toggleOne,
     toggleAllVisible,
     allVisibleSelected,
     someVisibleSelected,
+    removeSelected,
+    removeManySelected,
     clearSelection,
-  } = useRowSelection(visibleIds, 'providers')
+  } = useRowSelection(visibleApiIds, 'providers')
 
   return (
     <div className="space-y-6">
@@ -789,6 +841,22 @@ export function ProvidersPage() {
         onFilterValuesChange={setFilterValues}
         selectedCount={selectedCount}
         onClearSelection={clearSelection}
+        toolbarActions={
+          isAdmin ? (
+            <BulkDeleteActionsMenu
+              selectedCount={selectedCount}
+              singularLabel="provedor de API"
+              pluralLabel="provedores de API"
+              gender="m"
+              confirmDescription={
+                selectedCount === 1
+                  ? 'A conexão selecionada será removida permanentemente. Automações vinculadas a este provedor ficarão sem provedor até serem atualizadas.'
+                  : `As ${selectedCount} conexões selecionadas serão removidas permanentemente. Automações vinculadas a estes provedores ficarão sem provedor até serem atualizadas.`
+              }
+              onConfirmDelete={handleBulkDeleteApiProviders}
+            />
+          ) : undefined
+        }
       />
 
       {/* BLOCO 1: AGENTES BINÁRIOS (CLI) */}
@@ -813,15 +881,6 @@ export function ProvidersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-10">
-                    <Checkbox
-                      checked={allVisibleSelected}
-                      indeterminate={someVisibleSelected}
-                      onCheckedChange={() => toggleAllVisible()}
-                      disabled={loading || filteredProviders.length === 0}
-                      aria-label="Selecionar todos os provedores de IA listados"
-                    />
-                  </TableHead>
                   <TableHead>Provedor</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Versão / Binário</TableHead>
@@ -833,13 +892,13 @@ export function ProvidersPage() {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={7}>
+                    <TableCell colSpan={6}>
                       <LoadingState compact />
                     </TableCell>
                   </TableRow>
                 ) : filteredCliProviders.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
                       {isFiltering
                         ? 'Nenhum agente binário encontrado para a busca ou filtros aplicados.'
                         : 'Nenhum agente binário disponível.'}
@@ -849,17 +908,9 @@ export function ProvidersPage() {
                   filteredCliProviders.map((p) => (
                     <TableRow
                       key={p.id}
-                      data-state={isSelected(p.id) ? 'selected' : undefined}
                       className="cursor-pointer hover:bg-muted/50"
                       onClick={() => openProviderModal(p)}
                     >
-                      <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
-                        <Checkbox
-                          checked={isSelected(p.id)}
-                          onCheckedChange={(checked) => toggleOne(p.id, Boolean(checked))}
-                          aria-label={`Selecionar provedor ${p.name}`}
-                        />
-                      </TableCell>
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2.5">
                           <ApiProviderIcon
@@ -927,21 +978,12 @@ export function ProvidersPage() {
               {filteredCliProviders.map((p) => (
                 <Card
                   key={p.id}
-                  className={`flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30 ${
-                    isSelected(p.id) ? 'ring-2 ring-primary/40' : ''
-                  }`}
+                  className="flex cursor-pointer flex-col justify-between transition-colors hover:bg-muted/30"
                   onClick={() => openProviderModal(p)}
                 >
                   <CardHeader className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <Checkbox
-                            checked={isSelected(p.id)}
-                            onCheckedChange={(checked) => toggleOne(p.id, Boolean(checked))}
-                            aria-label={`Selecionar provedor ${p.name}`}
-                          />
-                        </div>
                         <ApiProviderIcon
                           driver={p.driver}
                           className="size-4"
@@ -1033,7 +1075,15 @@ export function ProvidersPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-10" />
+                    <TableHead className="w-10">
+                      <Checkbox
+                        checked={allVisibleSelected}
+                        indeterminate={someVisibleSelected}
+                        onCheckedChange={() => toggleAllVisible()}
+                        disabled={loading || filteredApiProviders.length === 0}
+                        aria-label="Selecionar todos os provedores via API listados"
+                      />
+                    </TableHead>
                     <TableHead>Conexão</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Provedor / Chave</TableHead>

@@ -625,6 +625,9 @@ export interface ExecutionSummary {
   durationMs: number | null
   artifactsCount?: number
   attachmentsCount?: number
+  isResolved: boolean
+  resolvedAt: string | null
+  resolvedBy: string | null
   startedAt: string | null
   finishedAt: string | null
   createdAt: string
@@ -1070,6 +1073,7 @@ export const api = {
           status?: ExecutionStatus | ExecutionStatus[]
           triggerType?: string
           hasArtifacts?: 'true' | 'false'
+          isResolved?: 'true' | 'false'
           search?: string
           limit?: number
         },
@@ -1090,6 +1094,7 @@ export const api = {
     }
     if (filters.triggerType) params.set('triggerType', filters.triggerType)
     if (filters.hasArtifacts) params.set('hasArtifacts', filters.hasArtifacts)
+    if (filters.isResolved) params.set('isResolved', filters.isResolved)
     if (filters.search?.trim()) params.set('search', filters.search.trim())
     if (filters.limit) params.set('limit', String(filters.limit))
     const qs = params.toString()
@@ -1098,8 +1103,34 @@ export const api = {
   getExecution: (id: string) => request<ExecutionDetail>(`/executions/${id}`),
   cancelExecution: (id: string) =>
     request<{ id: string; status: string }>(`/executions/${id}/cancel`, { method: 'POST' }),
+  updateExecutionResolution: (id: string, isResolved: boolean) =>
+    request<{
+      id: string
+      isResolved: boolean
+      resolvedAt: string | null
+      resolvedBy: string | null
+    }>(`/executions/${id}/resolution`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isResolved }),
+    }),
+  bulkUpdateExecutionsResolution: (ids: string[], isResolved: boolean) =>
+    request<{
+      updatedCount: number
+      ids: string[]
+      isResolved: boolean
+      resolvedAt: string | null
+      resolvedBy: string | null
+    }>('/executions/bulk/resolution', {
+      method: 'PATCH',
+      body: JSON.stringify({ ids, isResolved }),
+    }),
   deleteExecution: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/executions/${id}`, { method: 'DELETE' }),
+  bulkDeleteExecutions: (ids: string[]) =>
+    request<{ deletedCount: number; ids: string[] }>('/executions/bulk/delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
   executePlayground: (payload: PlaygroundExecutePayload) =>
     request<{ executionId: string; status: string }>('/executions/playground', {
       method: 'POST',

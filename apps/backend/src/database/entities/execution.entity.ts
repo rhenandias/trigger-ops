@@ -126,6 +126,15 @@ export class Execution {
   @Column({ name: 'public_artifacts_token', type: 'varchar', length: 64, unique: true, nullable: true })
   publicArtifactsToken: string | null;
 
+  @Column({ name: 'is_resolved', type: 'boolean', default: false })
+  isResolved: boolean;
+
+  @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
+  resolvedAt: Date | null;
+
+  @Column({ name: 'resolved_by', type: 'varchar', length: 180, nullable: true })
+  resolvedBy: string | null;
+
   @OneToMany(() => ExecutionDelivery, (delivery) => delivery.execution)
   deliveries: ExecutionDelivery[];
 
