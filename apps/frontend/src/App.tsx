@@ -17,7 +17,9 @@ import { LoginPage } from '@/pages/login-page'
 import { PlaygroundPage } from '@/pages/playground-page'
 import { ProvidersPage } from '@/pages/providers-page'
 import { PublicArtifactPage } from '@/pages/public-artifact-page'
+import { RepositoriesGlobalMetricsPage } from '@/pages/repositories-global-metrics-page'
 import { RepositoriesPage } from '@/pages/repositories-page'
+import { RepositoryMetricsPage } from '@/pages/repository-metrics-page'
 import { SettingsPage } from '@/pages/settings-page'
 import { SetupPage } from '@/pages/setup-page'
 
@@ -86,6 +88,8 @@ export function App() {
                   <Route path="artifacts" element={<ArtifactsPage />} />
                   <Route path="credentials" element={<CredentialsPage />} />
                   <Route path="repositories" element={<RepositoriesPage />} />
+                  <Route path="repositories/metrics" element={<RepositoriesGlobalMetricsPage />} />
+                  <Route path="repositories/:id/metrics" element={<RepositoryMetricsPage />} />
                   <Route path="providers" element={<ProvidersPage />} />
                   <Route path="channels" element={<ChannelsPage />} />
                   <Route path="settings" element={<SettingsPage />} />

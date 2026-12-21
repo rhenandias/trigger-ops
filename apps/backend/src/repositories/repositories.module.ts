@@ -5,6 +5,7 @@ import { CodeRepository, GitProvider } from '../database/entities';
 import { GitHubAppDriver } from './drivers/github-app.driver';
 import { GitRunnerService } from './git-runner.service';
 import { RepositoriesController } from './repositories.controller';
+import { RepositoryMetricsService } from './repository-metrics.service';
 import { REPOSITORY_OPS_QUEUE, RepositoriesService } from './repositories.service';
 
 @Module({
@@ -13,7 +14,12 @@ import { REPOSITORY_OPS_QUEUE, RepositoriesService } from './repositories.servic
     BullModule.registerQueue({ name: REPOSITORY_OPS_QUEUE }),
   ],
   controllers: [RepositoriesController],
-  providers: [GitHubAppDriver, GitRunnerService, RepositoriesService],
-  exports: [RepositoriesService, GitRunnerService],
+  providers: [
+    GitHubAppDriver,
+    GitRunnerService,
+    RepositoriesService,
+    RepositoryMetricsService,
+  ],
+  exports: [RepositoriesService, GitRunnerService, RepositoryMetricsService],
 })
 export class RepositoriesModule {}
