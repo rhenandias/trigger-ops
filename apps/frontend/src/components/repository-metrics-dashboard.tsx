@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CalendarDays,
+  CalendarRange,
   Clock,
   ExternalLink,
   FileCode2,
@@ -63,6 +64,7 @@ import {
 import type {
   MetricsBranchScope,
   MetricsTimelineGranularity,
+  RepositoryCalendarDay,
   RepositoryMetricsResponse,
 } from '@/lib/api'
 
@@ -181,6 +183,54 @@ function getPunchcardLevelClass(commits: number, maxCommits: number): string {
   return 'bg-sky-600 border-sky-400 text-white font-semibold shadow-xs'
 }
 
+const CALENDAR_WEEKDAYS_PT = [
+  { short: 'Dom', full: 'Domingo', isWeekend: true },
+  { short: 'Seg', full: 'Segunda-feira', isWeekend: false },
+  { short: 'Ter', full: 'Terça-feira', isWeekend: false },
+  { short: 'Qua', full: 'Quarta-feira', isWeekend: false },
+  { short: 'Qui', full: 'Quinta-feira', isWeekend: false },
+  { short: 'Sex', full: 'Sexta-feira', isWeekend: false },
+  { short: 'Sáb', full: 'Sábado', isWeekend: true },
+]
+
+const CALENDAR_MONTHS_PT = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+]
+
+function formatCalendarDayPt(dateKey: string, weekday: number): string {
+  const [y, m, d] = dateKey.split('-')
+  const dayName = CALENDAR_WEEKDAYS_PT[weekday]?.full ?? ''
+  return `${dayName}, ${d}/${m}/${y}`
+}
+
+function getContributionTileClass(commits: number, maxCommits: number): string {
+  if (commits <= 0 || maxCommits <= 0) {
+    return 'bg-muted/70 border-border/50'
+  }
+  const ratio = commits / maxCommits
+  if (ratio <= 0.25) {
+    return 'bg-emerald-200 border-emerald-300/80 dark:bg-emerald-950 dark:border-emerald-800/80'
+  }
+  if (ratio <= 0.5) {
+    return 'bg-emerald-400/85 border-emerald-500/60 dark:bg-emerald-800 dark:border-emerald-700'
+  }
+  if (ratio <= 0.75) {
+    return 'bg-emerald-500 border-emerald-600/80 dark:bg-emerald-600 dark:border-emerald-500'
+  }
+  return 'bg-emerald-700 border-emerald-800 dark:bg-emerald-400 dark:border-emerald-300'
+}
+
 export interface RepositoryMetricsDashboardProps {
   mode: 'single' | 'global'
   metrics: RepositoryMetricsResponse | null
@@ -242,6 +292,62 @@ export function RepositoryMetricsDashboard({
       }
     }
     return matrix
+  }, [metrics])
+
+  const activityWeeks = useMemo(() => {
+    const cal = metrics?.activityCalendar
+    if (!cal || cal.days.length === 0) {
+      return [] as Array<{
+        key: string
+        monthLabel: string | null
+        slots: Array<RepositoryCalendarDay | null>
+      }>
+    }
+
+    const rawWeeks: Array<Array<RepositoryCalendarDay | null>> = []
+    let currentSlots: Array<RepositoryCalendarDay | null> = Array.from(
+      { length: 7 },
+      () => null,
+    )
+
+    for (const day of cal.days) {
+      if (day.weekday === 0 && currentSlots.some(Boolean)) {
+        rawWeeks.push(currentSlots)
+        currentSlots = Array.from({ length: 7 }, () => null)
+      }
+      currentSlots[day.weekday] = day
+    }
+    if (currentSlots.some(Boolean)) {
+      rawWeeks.push(currentSlots)
+    }
+
+    let lastSeenYearMonth = ''
+    let lastLabeledCol = -10
+
+    return rawWeeks.map((slots, colIdx) => {
+      const firstOfMonthSlot = slots.find((s) => s?.date.endsWith('-01'))
+      const representative = firstOfMonthSlot ?? slots.find(Boolean)!
+      const ym = representative.date.slice(0, 7)
+      const monthIdx = Math.max(
+        0,
+        Math.min(11, (parseInt(representative.date.slice(5, 7), 10) || 1) - 1),
+      )
+
+      let monthLabel: string | null = null
+      if (ym !== lastSeenYearMonth) {
+        lastSeenYearMonth = ym
+        if (colIdx === 0 || colIdx - lastLabeledCol >= 3) {
+          monthLabel = CALENDAR_MONTHS_PT[monthIdx]
+          lastLabeledCol = colIdx
+        }
+      }
+
+      return {
+        key: representative.date,
+        monthLabel,
+        slots,
+      }
+    })
   }, [metrics])
 
   const filteredBranches = useMemo(() => {
@@ -986,6 +1092,149 @@ export function RepositoryMetricsDashboard({
               </div>
             </CardContent>
           </Card>
+
+          {/* Calendário de Atividade em Ladrilhos (Estilo GitHub — Dia a Dia) */}
+          {metrics.activityCalendar && metrics.activityCalendar.days.length > 0 && (
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
+                <div className="space-y-0.5">
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <CalendarRange className="size-4 text-emerald-600 dark:text-emerald-400" />
+                    Calendário de Atividade — Linha do Tempo Diária
+                  </CardTitle>
+                  <CardDescription>
+                    Visão contínua dia a dia disposta por dia da semana (
+                    {metrics.activityCalendar.cappedToYear
+                      ? 'exibindo os últimos 365 dias'
+                      : `${metrics.activityCalendar.totalDays} dias no período`}
+                    )
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary" className="text-xs">
+                    {metrics.activityCalendar.activeDays} de {metrics.activityCalendar.totalDays} dias com commits
+                  </Badge>
+                  {metrics.activityCalendar.longestStreakDays > 1 && (
+                    <Badge variant="outline" className="text-xs">
+                      Maior sequência: {metrics.activityCalendar.longestStreakDays} dias seguidos
+                    </Badge>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div
+                  className="overflow-x-auto pb-1"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Calendário diário de commits em ladrilhos por dia da semana"
+                >
+                  {(() => {
+                    const isCompact = metrics.activityCalendar.totalDays > 140
+                    const tileClass = isCompact ? 'size-3.5' : 'size-4'
+                    const rowHeightClass = isCompact ? 'h-3.5' : 'h-4'
+
+                    return (
+                      <div className="inline-flex items-start gap-2">
+                        {/* Rótulos dos 7 dias da semana */}
+                        <div className="flex shrink-0 flex-col gap-1">
+                          <div className="h-4" aria-hidden="true" />
+                          {CALENDAR_WEEKDAYS_PT.map((wd) => (
+                            <div
+                              key={wd.short}
+                              className={`flex items-center pr-1 text-[10px] leading-none ${rowHeightClass} ${
+                                wd.isWeekend
+                                  ? 'text-amber-600/90 dark:text-amber-400/90'
+                                  : 'text-muted-foreground'
+                              }`}
+                            >
+                              {wd.short}
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Colunas semanais de ladrilhos */}
+                        <div className="flex items-start gap-1">
+                          {activityWeeks.map((week) => (
+                            <div key={week.key} className="flex flex-col gap-1">
+                              <div className="relative h-4">
+                                {week.monthLabel && (
+                                  <span className="absolute left-0 top-0 whitespace-nowrap text-[10px] font-medium leading-4 text-muted-foreground">
+                                    {week.monthLabel}
+                                  </span>
+                                )}
+                              </div>
+                              {week.slots.map((slot, rowIdx) => {
+                                if (!slot) {
+                                  return (
+                                    <span
+                                      key={rowIdx}
+                                      aria-hidden="true"
+                                      className={`block rounded-[3px] border border-transparent bg-transparent ${tileClass}`}
+                                    />
+                                  )
+                                }
+
+                                const colorClass = getContributionTileClass(
+                                  slot.commits,
+                                  metrics.activityCalendar!.maxDailyCommits,
+                                )
+                                const dateLabel = formatCalendarDayPt(slot.date, slot.weekday)
+
+                                return (
+                                  <Tooltip key={slot.date}>
+                                    <TooltipTrigger
+                                      render={
+                                        <button
+                                          type="button"
+                                          aria-label={`${dateLabel}: ${slot.commits} commit(s)`}
+                                          className={`block rounded-[3px] border transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-ring outline-none ${tileClass} ${colorClass}`}
+                                        />
+                                      }
+                                    />
+                                    <TooltipContent>
+                                      <div className="space-y-0.5">
+                                        <div className="font-medium">{dateLabel}</div>
+                                        {slot.commits === 0 ? (
+                                          <div className="text-[11px] opacity-80">
+                                            Nenhum commit registrado
+                                          </div>
+                                        ) : (
+                                          <div className="text-[11px] opacity-90">
+                                            <strong>
+                                              {slot.commits}{' '}
+                                              {slot.commits === 1 ? 'commit' : 'commits'}
+                                            </strong>{' '}
+                                            · +{slot.insertions.toLocaleString('pt-BR')} / -
+                                            {slot.deletions.toLocaleString('pt-BR')} linhas ·{' '}
+                                            {slot.authorsCount}{' '}
+                                            {slot.authorsCount === 1 ? 'autor' : 'autores'}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </TooltipContent>
+                                  </Tooltip>
+                                )
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })()}
+                </div>
+
+                <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+                  <span>Menos</span>
+                  <span className="size-3 rounded-[3px] border border-border/50 bg-muted/70" />
+                  <span className="size-3 rounded-[3px] border border-emerald-300/80 bg-emerald-200 dark:border-emerald-800/80 dark:bg-emerald-950" />
+                  <span className="size-3 rounded-[3px] border border-emerald-500/60 bg-emerald-400/85 dark:border-emerald-700 dark:bg-emerald-800" />
+                  <span className="size-3 rounded-[3px] border border-emerald-600/80 bg-emerald-500 dark:border-emerald-500 dark:bg-emerald-600" />
+                  <span className="size-3 rounded-[3px] border border-emerald-800 bg-emerald-700 dark:border-emerald-300 dark:bg-emerald-400" />
+                  <span>Mais</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Abas de Detalhamento Tabular */}
           <Tabs
