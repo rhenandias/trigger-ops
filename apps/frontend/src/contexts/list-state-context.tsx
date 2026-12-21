@@ -34,6 +34,7 @@ interface ListStateContextValue {
   getSelection: (key: string) => string[] | undefined
   setSelection: (key: string, selectedIds: string[]) => void
   removeSelectedFromList: (key: string, id: string) => void
+  removeManySelectedFromList: (key: string, ids: string[]) => void
 }
 
 const ListStateContext = createContext<ListStateContextValue | null>(null)
@@ -79,6 +80,20 @@ export function ListStateProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const removeManySelectedFromList = useCallback((key: string, ids: string[]) => {
+    if (ids.length === 0) return
+    const current = selectionRef.current.get(key)
+    if (!current || current.length === 0) return
+    const idSet = new Set(ids)
+    if (!current.some((item) => idSet.has(item))) return
+    const next = current.filter((item) => !idSet.has(item))
+    selectionRef.current.set(key, next)
+    const prev = storeRef.current.get(key)
+    if (prev) {
+      storeRef.current.set(key, { ...prev, selectedIds: next })
+    }
+  }, [])
+
   const value = useMemo(
     () => ({
       getSnapshot,
@@ -86,8 +101,16 @@ export function ListStateProvider({ children }: { children: ReactNode }) {
       getSelection,
       setSelection,
       removeSelectedFromList,
+      removeManySelectedFromList,
     }),
-    [getSnapshot, setSnapshot, getSelection, setSelection, removeSelectedFromList],
+    [
+      getSnapshot,
+      setSnapshot,
+      getSelection,
+      setSelection,
+      removeSelectedFromList,
+      removeManySelectedFromList,
+    ],
   )
 
   return <ListStateContext.Provider value={value}>{children}</ListStateContext.Provider>

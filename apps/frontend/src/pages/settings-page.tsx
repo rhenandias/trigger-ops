@@ -19,6 +19,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react'
+import { BulkDeleteActionsMenu } from '@/components/bulk-actions-menu'
 import { DataListToolbar, SelectionCountBadge } from '@/components/data-list-toolbar'
 import { matchesSearchQuery } from '@/lib/list-filters'
 import { toastError, toastSuccess } from '@/components/ui/toast'
@@ -234,7 +235,10 @@ export function SettingsPage() {
   const keyIds = useMemo(() => keys.map((k) => k.id), [keys])
   const keysSelection = useRowSelection(keyIds, 'settings_apikeys')
 
-  const userIds = useMemo(() => users.map((u) => u.id), [users])
+  const userIds = useMemo(
+    () => users.filter((u) => u.id !== currentUserId).map((u) => u.id),
+    [users, currentUserId],
+  )
   const usersSelection = useRowSelection(userIds, 'settings_users')
 
   const neutralThemes = useMemo(
@@ -279,6 +283,24 @@ export function SettingsPage() {
       ),
     )
   }, [attachmentsSettings, attExtensionSearch])
+
+  const visibleArtifactExts = useMemo(
+    () => filteredArtifactExtensions.map((r) => r.ext),
+    [filteredArtifactExtensions],
+  )
+  const artifactExtSelection = useRowSelection(
+    visibleArtifactExts,
+    'settings_artifact_extensions',
+  )
+
+  const visibleAttachmentExts = useMemo(
+    () => filteredAttachmentExtensions.map((r) => r.ext),
+    [filteredAttachmentExtensions],
+  )
+  const attachmentExtSelection = useRowSelection(
+    visibleAttachmentExts,
+    'settings_attachment_extensions',
+  )
 
   const handleSelectColorTheme = async (nextTheme: ColorThemeId) => {
     if (nextTheme === colorTheme) return
@@ -556,9 +578,35 @@ export function SettingsPage() {
         ),
       })
       setArtifactsSettings(updated)
+      artifactExtSelection.removeSelected(targetExt)
       toastSuccess(`Extensão "${targetExt}" removida da lista.`)
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao remover extensão.')
+    } finally {
+      setSavingArtifactsSettings(false)
+    }
+  }
+
+  const handleBulkRemoveArtifactExtensions = async () => {
+    if (!artifactsSettings || !isAdmin || artifactExtSelection.selectedIds.length === 0) return
+    const targetExts = [...artifactExtSelection.selectedIds]
+    const targetSet = new Set(targetExts)
+    setSavingArtifactsSettings(true)
+    try {
+      const updated = await api.updateArtifactsSettings({
+        extensions: serializeExtensionsPayload(
+          artifactsSettings.extensions.filter((item) => !targetSet.has(item.ext)),
+        ),
+      })
+      setArtifactsSettings(updated)
+      artifactExtSelection.removeManySelected(targetExts)
+      toastSuccess(
+        targetExts.length === 1
+          ? `Extensão "${targetExts[0]}" removida da lista.`
+          : `${targetExts.length} extensões removidas da lista.`,
+      )
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : 'Erro ao remover extensões selecionadas.')
     } finally {
       setSavingArtifactsSettings(false)
     }
@@ -592,6 +640,7 @@ export function SettingsPage() {
       const updated = await api.updateArtifactsSettings({ resetToDefault: true })
       setArtifactsSettings(updated)
       setMaxSizeDraft(String(updated.maxFileSizeMb))
+      artifactExtSelection.clearSelection()
       toastSuccess('Configurações de artefatos restauradas para o padrão do sistema.')
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao restaurar padrões.')
@@ -703,9 +752,37 @@ export function SettingsPage() {
         ),
       })
       setAttachmentsSettings(updated)
+      attachmentExtSelection.removeSelected(targetExt)
       toastSuccess(`Extensão "${targetExt}" removida da lista de anexos.`)
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao remover extensão de anexo.')
+    } finally {
+      setSavingAttachmentsSettings(false)
+    }
+  }
+
+  const handleBulkRemoveAttachmentExtensions = async () => {
+    if (!attachmentsSettings || !isAdmin || attachmentExtSelection.selectedIds.length === 0) return
+    const targetExts = [...attachmentExtSelection.selectedIds]
+    const targetSet = new Set(targetExts)
+    setSavingAttachmentsSettings(true)
+    try {
+      const updated = await api.updateAttachmentsSettings({
+        extensions: serializeExtensionsPayload(
+          attachmentsSettings.extensions.filter((item) => !targetSet.has(item.ext)),
+        ),
+      })
+      setAttachmentsSettings(updated)
+      attachmentExtSelection.removeManySelected(targetExts)
+      toastSuccess(
+        targetExts.length === 1
+          ? `Extensão "${targetExts[0]}" removida da lista de anexos.`
+          : `${targetExts.length} extensões removidas da lista de anexos.`,
+      )
+    } catch (err) {
+      toastError(
+        err instanceof Error ? err.message : 'Erro ao remover extensões de anexo selecionadas.',
+      )
     } finally {
       setSavingAttachmentsSettings(false)
     }
@@ -739,6 +816,7 @@ export function SettingsPage() {
       const updated = await api.updateAttachmentsSettings({ resetToDefault: true })
       setAttachmentsSettings(updated)
       setAttMaxSizeDraft(String(updated.maxFileSizeMb))
+      attachmentExtSelection.clearSelection()
       toastSuccess('Configurações de anexos restauradas para o padrão do sistema.')
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao restaurar padrões de anexos.')
@@ -822,6 +900,35 @@ export function SettingsPage() {
     }
   }
 
+  const handleBulkRevokeKeys = async () => {
+    if (keysSelection.selectedIds.length === 0) return
+    const targetIds = [...keysSelection.selectedIds]
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.revokeApiKey(id)),
+    )
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targetIds.length - succeededIds.length
+
+    if (succeededIds.length > 0) {
+      keysSelection.removeManySelected(succeededIds)
+      await loadKeys()
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? '1 API Key revogada com sucesso.'
+          : `${succeededIds.length} API Keys revogadas com sucesso.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível revogar ${failedCount} de ${targetIds.length} API Key(s).`,
+      )
+    }
+  }
+
   const copySecret = async (secret: string) => {
     await navigator.clipboard.writeText(secret)
     setCopied(true)
@@ -879,6 +986,40 @@ export function SettingsPage() {
       toastSuccess('Usuário removido com sucesso.')
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao remover usuário.')
+    }
+  }
+
+  const handleBulkDeleteUsers = async () => {
+    const targetIds = usersSelection.selectedIds.filter(
+      (id) => id !== currentUserId,
+    )
+    if (targetIds.length === 0) {
+      usersSelection.clearSelection()
+      return
+    }
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteUser(id)),
+    )
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targetIds.length - succeededIds.length
+
+    if (succeededIds.length > 0) {
+      usersSelection.removeManySelected(succeededIds)
+      await loadUsers()
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? '1 usuário removido com sucesso.'
+          : `${succeededIds.length} usuários removidos com sucesso.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível remover ${failedCount} de ${targetIds.length} usuário(s).`,
+      )
     }
   }
 
@@ -1006,6 +1147,21 @@ export function SettingsPage() {
                 <SelectionCountBadge
                   selectedCount={keysSelection.selectedCount}
                   onClearSelection={keysSelection.clearSelection}
+                />
+                <BulkDeleteActionsMenu
+                  selectedCount={keysSelection.selectedCount}
+                  singularLabel="API Key"
+                  pluralLabel="API Keys"
+                  gender="f"
+                  actionVerb="Revogar"
+                  busyVerb="Revogando..."
+                  size="sm"
+                  confirmDescription={
+                    keysSelection.selectedCount === 1
+                      ? 'Qualquer agente ou script usando a chave selecionada perderá acesso imediatamente.'
+                      : `Qualquer agente ou script usando as ${keysSelection.selectedCount} chaves selecionadas perderá acesso imediatamente.`
+                  }
+                  onConfirmDelete={handleBulkRevokeKeys}
                 />
                 <ViewModeToggle value={keysViewMode} onChange={setKeysViewMode} />
                 <Button
@@ -1876,6 +2032,19 @@ export function SettingsPage() {
                     selectedCount={usersSelection.selectedCount}
                     onClearSelection={usersSelection.clearSelection}
                   />
+                  <BulkDeleteActionsMenu
+                    selectedCount={usersSelection.selectedCount}
+                    singularLabel="usuário"
+                    pluralLabel="usuários"
+                    gender="m"
+                    size="sm"
+                    confirmDescription={
+                      usersSelection.selectedCount === 1
+                        ? 'A conta do usuário selecionado e suas API Keys serão removidas permanentemente.'
+                        : `As contas dos ${usersSelection.selectedCount} usuários selecionados e suas API Keys serão removidas permanentemente.`
+                    }
+                    onConfirmDelete={handleBulkDeleteUsers}
+                  />
                   <ViewModeToggle value={usersViewMode} onChange={setUsersViewMode} />
                   <Dialog open={userDialogOpen} onOpenChange={setUserDialogOpen}>
                   <DialogTrigger
@@ -1976,7 +2145,7 @@ export function SettingsPage() {
                             checked={usersSelection.allVisibleSelected}
                             indeterminate={usersSelection.someVisibleSelected}
                             onCheckedChange={() => usersSelection.toggleAllVisible()}
-                            disabled={loadingUsers || users.length === 0}
+                            disabled={loadingUsers || userIds.length === 0}
                             aria-label="Selecionar todos os usuários listados"
                           />
                         </TableHead>
@@ -2005,6 +2174,7 @@ export function SettingsPage() {
                               <TableCell className="w-10">
                                 <Checkbox
                                   checked={usersSelection.isSelected(u.id)}
+                                  disabled={isSelf}
                                   onCheckedChange={(checked) =>
                                     usersSelection.toggleOne(u.id, Boolean(checked))
                                   }
@@ -2097,6 +2267,7 @@ export function SettingsPage() {
                               <div className="flex items-center gap-2">
                                 <Checkbox
                                   checked={usersSelection.isSelected(u.id)}
+                                  disabled={isSelf}
                                   onCheckedChange={(checked) =>
                                     usersSelection.toggleOne(u.id, Boolean(checked))
                                   }
@@ -2384,11 +2555,43 @@ export function SettingsPage() {
                     onSearchChange={setExtensionSearch}
                     searchPlaceholder="Buscar extensão, descrição ou MIME (ex: csv, json)..."
                     searchAriaLabel="Buscar extensão de artefato"
+                    selectedCount={isAdmin ? artifactExtSelection.selectedCount : 0}
+                    onClearSelection={artifactExtSelection.clearSelection}
+                    toolbarActions={
+                      isAdmin ? (
+                        <BulkDeleteActionsMenu
+                          selectedCount={artifactExtSelection.selectedCount}
+                          singularLabel="extensão"
+                          pluralLabel="extensões"
+                          gender="f"
+                          confirmDescription={
+                            artifactExtSelection.selectedCount === 1
+                              ? 'A extensão selecionada será removida da lista e deixará de ser permitida na geração de artefatos pelas execuções.'
+                              : `As ${artifactExtSelection.selectedCount} extensões selecionadas serão removidas da lista e deixarão de ser permitidas na geração de artefatos pelas execuções.`
+                          }
+                          onConfirmDelete={handleBulkRemoveArtifactExtensions}
+                        />
+                      ) : undefined
+                    }
                   />
 
                   <Table>
                     <TableHeader>
                       <TableRow>
+                        {isAdmin && (
+                          <TableHead className="w-10">
+                            <Checkbox
+                              checked={artifactExtSelection.allVisibleSelected}
+                              indeterminate={artifactExtSelection.someVisibleSelected}
+                              onCheckedChange={() => artifactExtSelection.toggleAllVisible()}
+                              disabled={
+                                savingArtifactsSettings ||
+                                filteredArtifactExtensions.length === 0
+                              }
+                              aria-label="Selecionar todas as extensões de artefato listadas"
+                            />
+                          </TableHead>
+                        )}
                         <TableHead>Extensão</TableHead>
                         <TableHead>Descrição</TableHead>
                         <TableHead>Tipo / MIME</TableHead>
@@ -2400,7 +2603,7 @@ export function SettingsPage() {
                       {filteredArtifactExtensions.length === 0 ? (
                         <TableRow>
                           <TableCell
-                            colSpan={isAdmin ? 5 : 4}
+                            colSpan={isAdmin ? 6 : 4}
                             className="py-8 text-center text-sm text-muted-foreground"
                           >
                             Nenhuma extensão encontrada para &ldquo;{extensionSearch.trim()}&rdquo;.
@@ -2408,7 +2611,26 @@ export function SettingsPage() {
                         </TableRow>
                       ) : (
                         filteredArtifactExtensions.map((rule) => (
-                          <TableRow key={rule.ext}>
+                          <TableRow
+                            key={rule.ext}
+                            data-state={
+                              isAdmin && artifactExtSelection.isSelected(rule.ext)
+                                ? 'selected'
+                                : undefined
+                            }
+                          >
+                            {isAdmin && (
+                              <TableCell className="w-10">
+                                <Checkbox
+                                  checked={artifactExtSelection.isSelected(rule.ext)}
+                                  disabled={savingArtifactsSettings}
+                                  onCheckedChange={(checked) =>
+                                    artifactExtSelection.toggleOne(rule.ext, Boolean(checked))
+                                  }
+                                  aria-label={`Selecionar extensão ${rule.ext}`}
+                                />
+                              </TableCell>
+                            )}
                             <TableCell className="font-mono text-xs font-semibold">
                               <Badge variant={rule.enabled ? 'default' : 'outline'} className="font-mono">
                                 {rule.ext}
@@ -2446,13 +2668,12 @@ export function SettingsPage() {
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="icon-sm"
+                                        size="icon"
                                         disabled={savingArtifactsSettings}
-                                        className="text-destructive hover:text-destructive"
                                         title={`Remover extensão ${rule.ext}`}
                                         aria-label={`Remover extensão ${rule.ext}`}
                                       >
-                                        <Trash2 className="size-4" />
+                                        <Trash2 className="size-4 text-destructive" />
                                       </Button>
                                     }
                                   />
@@ -2718,11 +2939,43 @@ export function SettingsPage() {
                     onSearchChange={setAttExtensionSearch}
                     searchPlaceholder="Buscar extensão, descrição ou MIME (ex: pdf, xlsx, png)..."
                     searchAriaLabel="Buscar extensão de anexo"
+                    selectedCount={isAdmin ? attachmentExtSelection.selectedCount : 0}
+                    onClearSelection={attachmentExtSelection.clearSelection}
+                    toolbarActions={
+                      isAdmin ? (
+                        <BulkDeleteActionsMenu
+                          selectedCount={attachmentExtSelection.selectedCount}
+                          singularLabel="extensão"
+                          pluralLabel="extensões"
+                          gender="f"
+                          confirmDescription={
+                            attachmentExtSelection.selectedCount === 1
+                              ? 'A extensão selecionada será removida da lista e deixará de ser aceita no upload de anexos.'
+                              : `As ${attachmentExtSelection.selectedCount} extensões selecionadas serão removidas da lista e deixarão de ser aceitas no upload de anexos.`
+                          }
+                          onConfirmDelete={handleBulkRemoveAttachmentExtensions}
+                        />
+                      ) : undefined
+                    }
                   />
 
                   <Table>
                     <TableHeader>
                       <TableRow>
+                        {isAdmin && (
+                          <TableHead className="w-10">
+                            <Checkbox
+                              checked={attachmentExtSelection.allVisibleSelected}
+                              indeterminate={attachmentExtSelection.someVisibleSelected}
+                              onCheckedChange={() => attachmentExtSelection.toggleAllVisible()}
+                              disabled={
+                                savingAttachmentsSettings ||
+                                filteredAttachmentExtensions.length === 0
+                              }
+                              aria-label="Selecionar todas as extensões de anexo listadas"
+                            />
+                          </TableHead>
+                        )}
                         <TableHead>Extensão</TableHead>
                         <TableHead>Descrição</TableHead>
                         <TableHead>Tipo / MIME</TableHead>
@@ -2734,7 +2987,7 @@ export function SettingsPage() {
                       {filteredAttachmentExtensions.length === 0 ? (
                         <TableRow>
                           <TableCell
-                            colSpan={isAdmin ? 5 : 4}
+                            colSpan={isAdmin ? 6 : 4}
                             className="py-8 text-center text-sm text-muted-foreground"
                           >
                             Nenhuma extensão encontrada para &ldquo;{attExtensionSearch.trim()}&rdquo;.
@@ -2742,7 +2995,26 @@ export function SettingsPage() {
                         </TableRow>
                       ) : (
                         filteredAttachmentExtensions.map((rule) => (
-                          <TableRow key={rule.ext}>
+                          <TableRow
+                            key={rule.ext}
+                            data-state={
+                              isAdmin && attachmentExtSelection.isSelected(rule.ext)
+                                ? 'selected'
+                                : undefined
+                            }
+                          >
+                            {isAdmin && (
+                              <TableCell className="w-10">
+                                <Checkbox
+                                  checked={attachmentExtSelection.isSelected(rule.ext)}
+                                  disabled={savingAttachmentsSettings}
+                                  onCheckedChange={(checked) =>
+                                    attachmentExtSelection.toggleOne(rule.ext, Boolean(checked))
+                                  }
+                                  aria-label={`Selecionar extensão ${rule.ext}`}
+                                />
+                              </TableCell>
+                            )}
                             <TableCell className="font-mono text-xs font-semibold">
                               <Badge
                                 variant={rule.enabled ? 'default' : 'outline'}
@@ -2783,13 +3055,12 @@ export function SettingsPage() {
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="icon-sm"
+                                        size="icon"
                                         disabled={savingAttachmentsSettings}
-                                        className="text-destructive hover:text-destructive"
                                         title={`Remover extensão ${rule.ext}`}
                                         aria-label={`Remover extensão ${rule.ext}`}
                                       >
-                                        <Trash2 className="size-4" />
+                                        <Trash2 className="size-4 text-destructive" />
                                       </Button>
                                     }
                                   />

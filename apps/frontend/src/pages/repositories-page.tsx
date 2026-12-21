@@ -22,6 +22,7 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react'
+import { BulkDeleteActionsMenu } from '@/components/bulk-actions-menu'
 import {
   DataListToolbar,
   type FilterFieldDefinition,
@@ -566,6 +567,38 @@ export function RepositoriesPage() {
     }
   }
 
+  const handleBulkDeleteProviders = async () => {
+    if (providerSelection.selectedIds.length === 0) return
+    const targetIds = [...providerSelection.selectedIds]
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteGitProvider(id)),
+    )
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targetIds.length - succeededIds.length
+
+    if (succeededIds.length > 0) {
+      providerSelection.removeManySelected(succeededIds)
+      if (detailProviderId && succeededIds.includes(detailProviderId)) {
+        setDetailProviderId(null)
+      }
+      await loadAll()
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? '1 provedor Git removido com sucesso.'
+          : `${succeededIds.length} provedores Git removidos com sucesso.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível remover ${failedCount} de ${targetIds.length} provedor(es) Git.`,
+      )
+    }
+  }
+
   const loadRemoteForProvider = async (providerId: string) => {
     setLoadingRemote(true)
     setSelectedExternalIds([])
@@ -653,6 +686,38 @@ export function RepositoriesPage() {
       await loadAll(true)
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao remover repositório.')
+    }
+  }
+
+  const handleBulkDeleteRepos = async () => {
+    if (repoSelection.selectedIds.length === 0) return
+    const targetIds = [...repoSelection.selectedIds]
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteRepository(id)),
+    )
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targetIds.length - succeededIds.length
+
+    if (succeededIds.length > 0) {
+      repoSelection.removeManySelected(succeededIds)
+      if (detailRepoId && succeededIds.includes(detailRepoId)) {
+        setDetailRepoId(null)
+      }
+      await loadAll(true)
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? 'Remoção de 1 repositório iniciada.'
+          : `Remoção de ${succeededIds.length} repositórios iniciada.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível iniciar a remoção de ${failedCount} de ${targetIds.length} repositório(s).`,
+      )
     }
   }
 
@@ -798,6 +863,24 @@ export function RepositoriesPage() {
             onFilterValuesChange={setRepoFilters}
             selectedCount={repoSelection.selectedCount}
             onClearSelection={repoSelection.clearSelection}
+            toolbarActions={
+              canEdit ? (
+                <BulkDeleteActionsMenu
+                  selectedCount={repoSelection.selectedCount}
+                  singularLabel="repositório"
+                  pluralLabel="repositórios"
+                  gender="m"
+                  actionVerb="Apagar"
+                  busyVerb="Apagando..."
+                  confirmDescription={
+                    repoSelection.selectedCount === 1
+                      ? 'O diretório local do repositório selecionado será removido permanentemente do container. O repositório remoto não será afetado.'
+                      : `Os diretórios locais dos ${repoSelection.selectedCount} repositórios selecionados serão removidos permanentemente do container. Os repositórios remotos não serão afetados.`
+                  }
+                  onConfirmDelete={handleBulkDeleteRepos}
+                />
+              ) : undefined
+            }
           />
 
           {reposViewMode === 'table' ? (
@@ -1105,6 +1188,22 @@ export function RepositoriesPage() {
             onFilterValuesChange={setProviderFilters}
             selectedCount={providerSelection.selectedCount}
             onClearSelection={providerSelection.clearSelection}
+            toolbarActions={
+              canEdit ? (
+                <BulkDeleteActionsMenu
+                  selectedCount={providerSelection.selectedCount}
+                  singularLabel="provedor Git"
+                  pluralLabel="provedores Git"
+                  gender="m"
+                  confirmDescription={
+                    providerSelection.selectedCount === 1
+                      ? 'O provedor selecionado e todos os repositórios clonados dele serão removidos do disco e do sistema.'
+                      : `Os ${providerSelection.selectedCount} provedores selecionados e todos os repositórios clonados deles serão removidos do disco e do sistema.`
+                  }
+                  onConfirmDelete={handleBulkDeleteProviders}
+                />
+              ) : undefined
+            }
           />
 
           {providersViewMode === 'table' ? (

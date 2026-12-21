@@ -5,6 +5,7 @@ import {
   Ban,
   Bot,
   Check,
+  CheckCheck,
   CheckCircle2,
   Code2,
   Copy,
@@ -18,6 +19,7 @@ import {
   Lock,
   Paperclip,
   RefreshCw,
+  RotateCcw,
   Send,
   Terminal,
   Trash2,
@@ -34,6 +36,7 @@ import {
   formatFileSize,
   renderAttachmentIcon,
 } from '@/components/attachments-uploader'
+import { ExecutionResolutionBadge } from '@/components/execution-resolution'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
 import { toastError, toastSuccess } from '@/components/ui/toast'
@@ -188,6 +191,7 @@ export function ExecutionDetailPage() {
   const [copiedArtifactId, setCopiedArtifactId] = useState<string | null>(null)
   const [togglingArtifactId, setTogglingArtifactId] = useState<string | null>(null)
   const [canceling, setCanceling] = useState(false)
+  const [togglingResolution, setTogglingResolution] = useState(false)
   const [redeliveringId, setRedeliveringId] = useState<string | null>(null)
   const [artifactDialogOpen, setArtifactDialogOpen] = useState(false)
   const [manualTitle, setManualTitle] = useState('')
@@ -296,6 +300,37 @@ export function ExecutionDetailPage() {
       await fetchDetail(false)
     } finally {
       setCanceling(false)
+    }
+  }
+
+  const handleToggleResolution = async (nextResolved: boolean) => {
+    if (!id) return
+    setTogglingResolution(true)
+    try {
+      const res = await api.updateExecutionResolution(id, nextResolved)
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              isResolved: res.isResolved,
+              resolvedAt: res.resolvedAt,
+              resolvedBy: res.resolvedBy,
+            }
+          : prev,
+      )
+      toastSuccess(
+        res.isResolved
+          ? 'Execução marcada como resolvida.'
+          : 'Execução voltou para em aberto.',
+      )
+    } catch (err) {
+      toastError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao atualizar resolução da execução.',
+      )
+    } finally {
+      setTogglingResolution(false)
     }
   }
 
@@ -417,12 +452,17 @@ export function ExecutionDetailPage() {
             <ArrowLeft className="size-4" />
           </Button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {detail.triggerType === 'PLAYGROUND' && (
                 <FlaskConical className="size-4 text-pink-600 dark:text-pink-400" />
               )}
               <h1 className="text-xl font-semibold tracking-tight">{detail.automationName}</h1>
               {renderStatusBadge(detail.status)}
+              <ExecutionResolutionBadge
+                isResolved={detail.isResolved}
+                resolvedAt={detail.resolvedAt}
+                resolvedBy={detail.resolvedBy}
+              />
             </div>
             <p className="text-xs text-muted-foreground">
               ID: <span className="font-mono">{detail.id}</span> · Gatilho: {detail.triggerType}
@@ -433,7 +473,39 @@ export function ExecutionDetailPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit &&
+            (detail.isResolved ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={togglingResolution}
+                onClick={() => handleToggleResolution(false)}
+              >
+                {togglingResolution ? (
+                  <Loader2 className="mr-2 size-4 animate-spin text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                ) : (
+                  <RotateCcw className="mr-2 size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                )}
+                Voltar para em aberto
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={togglingResolution}
+                onClick={() => handleToggleResolution(true)}
+              >
+                {togglingResolution ? (
+                  <Loader2 className="mr-2 size-4 animate-spin text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <CheckCheck className="mr-2 size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                )}
+                Marcar como resolvida
+              </Button>
+            ))}
           {canEdit && detail.triggerType === 'PLAYGROUND' && detail.playgroundConfig && (
             <Button
               variant="outline"
@@ -994,6 +1066,16 @@ export function ExecutionDetailPage() {
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="outline">Exit Code: {detail.exitCode ?? '—'}</Badge>
                   <Badge variant="outline">Disparado por: {detail.triggeredBy || 'sistema'}</Badge>
+                  <Badge variant="outline">
+                    Resolução:{' '}
+                    {detail.isResolved
+                      ? `Resolvida${detail.resolvedBy ? ` por ${detail.resolvedBy}` : ''}${
+                          detail.resolvedAt
+                            ? ` em ${new Date(detail.resolvedAt).toLocaleString('pt-BR')}`
+                            : ''
+                        }`
+                      : 'Em aberto'}
+                  </Badge>
                 </div>
                 <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                   {JSON.stringify(

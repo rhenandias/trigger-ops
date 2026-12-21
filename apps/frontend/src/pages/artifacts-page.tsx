@@ -19,12 +19,14 @@ import {
   getArtifactExtension,
   triggerArtifactDownload,
 } from '@/components/artifact-content-viewer'
+import { BulkDeleteActionsMenu } from '@/components/bulk-actions-menu'
 import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
 import { hasActiveFilters } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import {
   AlertDialog,
@@ -95,6 +97,7 @@ export function ArtifactsPage() {
 
   const visibleIds = useMemo(() => items.map((item) => item.id), [items])
   const {
+    selectedIds,
     selectedCount,
     isSelected,
     toggleOne,
@@ -102,6 +105,7 @@ export function ArtifactsPage() {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   } = useRowSelection(visibleIds, 'artifacts')
 
@@ -238,6 +242,40 @@ export function ArtifactsPage() {
     }
   }
 
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return
+    const targetIds = [...selectedIds]
+    const results = await Promise.allSettled(
+      targetIds.map((id) => api.deleteArtifact(id)),
+    )
+    const succeededIds = targetIds.filter(
+      (_, idx) => results[idx].status === 'fulfilled',
+    )
+    const failedCount = targetIds.length - succeededIds.length
+
+    if (succeededIds.length > 0) {
+      const removedSet = new Set(succeededIds)
+      removeManySelected(succeededIds)
+      setItems((prev) => prev.filter((a) => !removedSet.has(a.id)))
+      if (selectedArtifact && removedSet.has(selectedArtifact.id)) {
+        setViewerOpen(false)
+        setSelectedArtifact(null)
+      }
+    }
+
+    if (failedCount === 0) {
+      toastSuccess(
+        succeededIds.length === 1
+          ? '1 artefato excluído com sucesso.'
+          : `${succeededIds.length} artefatos excluídos com sucesso.`,
+      )
+    } else {
+      toastError(
+        `Não foi possível excluir ${failedCount} de ${targetIds.length} artefato(s).`,
+      )
+    }
+  }
+
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
 
   return (
@@ -267,6 +305,22 @@ export function ArtifactsPage() {
         onFilterValuesChange={setFilterValues}
         selectedCount={selectedCount}
         onClearSelection={clearSelection}
+        toolbarActions={
+          canEdit ? (
+            <BulkDeleteActionsMenu
+              selectedCount={selectedCount}
+              singularLabel="artefato"
+              pluralLabel="artefatos"
+              gender="m"
+              confirmDescription={
+                selectedCount === 1
+                  ? 'O artefato selecionado será removido e qualquer link público associado deixará de funcionar.'
+                  : `Os ${selectedCount} artefatos selecionados serão removidos e quaisquer links públicos associados deixarão de funcionar.`
+              }
+              onConfirmDelete={handleBulkDelete}
+            />
+          ) : undefined
+        }
       />
 
       {viewMode === 'table' ? (
@@ -454,10 +508,10 @@ export function ArtifactsPage() {
                                   <Button
                                     variant="ghost"
                                     size="icon-sm"
-                                    className="text-destructive hover:text-destructive"
+                                    aria-label="Excluir artefato"
                                     title="Excluir artefato"
                                   >
-                                    <Trash2 className="size-4" />
+                                    <Trash2 className="size-4 text-destructive" />
                                   </Button>
                                 }
                               />
@@ -643,10 +697,10 @@ export function ArtifactsPage() {
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            className="text-destructive hover:text-destructive"
+                            aria-label="Excluir artefato"
                             title="Excluir artefato"
                           >
-                            <Trash2 className="size-4" />
+                            <Trash2 className="size-4 text-destructive" />
                           </Button>
                         }
                       />
