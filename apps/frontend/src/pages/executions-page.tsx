@@ -16,6 +16,10 @@ import {
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
 import {
+  ExecutionBulkActionsMenu,
+  ExecutionResolutionBadge,
+} from '@/components/execution-resolution'
+import {
   hasActiveFilters,
   parseMultiFilterValue,
   serializeMultiFilterValue,
@@ -53,7 +57,10 @@ import {
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
 import { useAuth } from '@/contexts/auth-context'
-import { usePersistedListFilters } from '@/contexts/list-state-context'
+import {
+  useListStateStore,
+  usePersistedListFilters,
+} from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
@@ -111,6 +118,7 @@ const DEFAULT_EXECUTION_FILTERS: Record<string, string> = {
 export function ExecutionsPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
+  const listStore = useListStateStore()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
   const [items, setItems] = useState<ExecutionSummary[]>([])
   const [automations, setAutomations] = useState<AutomationItem[]>([])
@@ -126,6 +134,7 @@ export function ExecutionsPage() {
 
   const visibleIds = useMemo(() => items.map((item) => item.id), [items])
   const {
+    selectedIds,
     selectedCount,
     isSelected,
     toggleOne,
@@ -133,11 +142,21 @@ export function ExecutionsPage() {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   } = useRowSelection(visibleIds, 'executions')
 
   const filterDefinitions = useMemo<FilterFieldDefinition[]>(
     () => [
+      {
+        key: 'resolution',
+        label: 'Resolução',
+        allLabel: 'Todas (em aberto e resolvidas)',
+        options: [
+          { value: 'OPEN', label: 'Em aberto' },
+          { value: 'RESOLVED', label: 'Resolvidas' },
+        ],
+      },
       {
         key: 'status',
         label: 'Status',
@@ -200,6 +219,12 @@ export function ExecutionsPage() {
           : filterValues.hasArtifacts === 'WITHOUT_ARTIFACTS'
             ? 'false'
             : undefined
+      const isResolvedParam =
+        filterValues.resolution === 'RESOLVED'
+          ? 'true'
+          : filterValues.resolution === 'OPEN'
+            ? 'false'
+            : undefined
       const selectedStatuses = parseMultiFilterValue(filterValues.status) as ExecutionStatus[]
       const [execList, autoList] = await Promise.all([
         api.listExecutions({
@@ -207,6 +232,7 @@ export function ExecutionsPage() {
           status: selectedStatuses.length > 0 ? selectedStatuses : undefined,
           triggerType: filterValues.triggerType || undefined,
           hasArtifacts: hasArtifactsParam,
+          isResolved: isResolvedParam,
           search: search.trim() || undefined,
         }),
         automations.length === 0
@@ -223,6 +249,20 @@ export function ExecutionsPage() {
   const handleDelete = async (id: string) => {
     await api.deleteExecution(id)
     removeSelected(id)
+    listStore?.removeSelectedFromList('dashboard_executions', id)
+    await load()
+  }
+
+  const handleBulkActionCompleted = async (
+    action: 'resolved' | 'reopened' | 'deleted',
+    ids: string[],
+  ) => {
+    if (action === 'deleted') {
+      removeManySelected(ids)
+      listStore?.removeManySelectedFromList('dashboard_executions', ids)
+    } else {
+      clearSelection()
+    }
     await load()
   }
 
@@ -241,7 +281,7 @@ export function ExecutionsPage() {
   }, [filterValues, search])
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
-  const totalCols = canEdit ? 9 : 8
+  const totalCols = canEdit ? 10 : 9
 
   return (
     <div className="space-y-6">
@@ -270,6 +310,15 @@ export function ExecutionsPage() {
         onFilterValuesChange={setFilterValues}
         selectedCount={selectedCount}
         onClearSelection={clearSelection}
+        toolbarActions={
+          canEdit ? (
+            <ExecutionBulkActionsMenu
+              selectedIds={selectedIds}
+              visibleItems={items}
+              onCompleted={handleBulkActionCompleted}
+            />
+          ) : undefined
+        }
       />
 
       {viewMode === 'table' ? (
@@ -293,6 +342,7 @@ export function ExecutionsPage() {
                   </TableHead>
                   <TableHead>Automação</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Resolução</TableHead>
                   <TableHead>Artefatos</TableHead>
                   <TableHead>Gatilho</TableHead>
                   <TableHead>Provedor / Modelo</TableHead>
@@ -350,6 +400,13 @@ export function ExecutionsPage() {
                           </div>
                         </TableCell>
                         <TableCell>{renderStatusBadge(item.status)}</TableCell>
+                        <TableCell>
+                          <ExecutionResolutionBadge
+                            isResolved={item.isResolved}
+                            resolvedAt={item.resolvedAt}
+                            resolvedBy={item.resolvedBy}
+                          />
+                        </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           {artCount > 0 ? (
                             <button
@@ -457,7 +514,14 @@ export function ExecutionsPage() {
                       <History className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       <CardTitle className="text-base">{item.automationName}</CardTitle>
                     </div>
-                    {renderStatusBadge(item.status)}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      {renderStatusBadge(item.status)}
+                      <ExecutionResolutionBadge
+                        isResolved={item.isResolved}
+                        resolvedAt={item.resolvedAt}
+                        resolvedBy={item.resolvedBy}
+                      />
+                    </div>
                   </div>
                   <CardDescription className="space-y-0.5 text-xs">
                     {item.automationSlug && (

@@ -12,6 +12,10 @@ import {
   Trash2,
 } from 'lucide-react'
 import { SelectionCountBadge } from '@/components/data-list-toolbar'
+import {
+  ExecutionBulkActionsMenu,
+  ExecutionResolutionBadge,
+} from '@/components/execution-resolution'
 import { LoadingState } from '@/components/loading-state'
 import {
   AlertDialog,
@@ -44,6 +48,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useAuth } from '@/contexts/auth-context'
+import { useListStateStore } from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import { api, type ExecutionSummary } from '@/lib/api'
 import { renderStatusBadge } from '@/pages/executions-page'
@@ -63,6 +68,7 @@ function formatBytes(bytes: number): string {
 export function DashboardPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
+  const listStore = useListStateStore()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
 
   const [automationsCount, setAutomationsCount] = useState(0)
@@ -86,6 +92,7 @@ export function DashboardPage() {
     allVisibleSelected,
     someVisibleSelected,
     removeSelected,
+    removeManySelected,
     clearSelection,
   } = useRowSelection(visibleIds, 'dashboard_executions')
 
@@ -142,10 +149,24 @@ export function DashboardPage() {
   const handleDeleteExecution = async (id: string) => {
     await api.deleteExecution(id)
     removeSelected(id)
+    listStore?.removeSelectedFromList('executions', id)
     await loadDashboard()
   }
 
-  const totalCols = canEdit ? 9 : 8
+  const handleBulkActionCompleted = async (
+    action: 'resolved' | 'reopened' | 'deleted',
+    ids: string[],
+  ) => {
+    if (action === 'deleted') {
+      removeManySelected(ids)
+      listStore?.removeManySelectedFromList('executions', ids)
+    } else {
+      clearSelection()
+    }
+    await loadDashboard()
+  }
+
+  const totalCols = canEdit ? 10 : 9
 
   return (
     <div className="space-y-6">
@@ -316,6 +337,14 @@ export function DashboardPage() {
               selectedCount={selectedCount}
               onClearSelection={clearSelection}
             />
+            {canEdit && selectedCount > 0 && (
+              <ExecutionBulkActionsMenu
+                selectedIds={selectedIds}
+                visibleItems={recentExecs}
+                size="sm"
+                onCompleted={handleBulkActionCompleted}
+              />
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -341,6 +370,7 @@ export function DashboardPage() {
                 </TableHead>
                 <TableHead>Automação</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Resolução</TableHead>
                 <TableHead>Artefatos</TableHead>
                 <TableHead>Gatilho</TableHead>
                 <TableHead>Provedor / Modelo</TableHead>
@@ -393,6 +423,13 @@ export function DashboardPage() {
                         </div>
                       </TableCell>
                       <TableCell>{renderStatusBadge(ex.status)}</TableCell>
+                      <TableCell>
+                        <ExecutionResolutionBadge
+                          isResolved={ex.isResolved}
+                          resolvedAt={ex.resolvedAt}
+                          resolvedBy={ex.resolvedBy}
+                        />
+                      </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         {artCount > 0 ? (
                           <button

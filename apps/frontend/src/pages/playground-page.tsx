@@ -29,10 +29,12 @@ import {
   XCircle,
 } from 'lucide-react'
 import { AttachmentsUploader } from '@/components/attachments-uploader'
+import { BashScriptEditor } from '@/components/bash-script-editor'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
 import {
   PromptContextPanel,
+  PromptContextToggleButton,
   type LinkedRepositoryResource,
 } from '@/components/prompt-context-panel'
 import { toastError, toastSuccess } from '@/components/ui/toast'
@@ -409,6 +411,8 @@ export function PlaygroundPage() {
   const [channelSearch, setChannelSearch] = useState('')
   const [repoSearch, setRepoSearch] = useState('')
   const [isDraggingOverEditor, setIsDraggingOverEditor] = useState(false)
+  const [showResourcesPanel, setShowResourcesPanel] = useState(false)
+  const [lastFocusedEditor, setLastFocusedEditor] = useState<'script' | 'prompt'>('script')
 
   // Modal: Pré-visualização do Prompt Final
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -769,7 +773,9 @@ export function PlaygroundPage() {
   }
 
   const handleInsertToken = (token: string) => {
-    const isScript = draft.executionMode === 'SCRIPT_ONLY'
+    const isScript =
+      draft.executionMode === 'SCRIPT_ONLY' ||
+      (draft.executionMode === 'HYBRID_SCRIPT_THEN_AI' && lastFocusedEditor === 'script')
     const textarea = isScript ? scriptRef.current : promptRef.current
     const current = isScript ? draft.scriptContent : draft.promptTemplate
     if (!textarea) {
@@ -1204,52 +1210,61 @@ export function PlaygroundPage() {
 
               {/* ABA 1: PROMPT / SCRIPT */}
               <TabsContent value="code" className="mt-4 space-y-4">
-                <div className="grid gap-4 lg:grid-cols-12">
-                  <div className="space-y-4 lg:col-span-8">
+                <div
+                  className={cn(
+                    'grid gap-4',
+                    showResourcesPanel && 'lg:grid-cols-[minmax(0,1fr)_290px]',
+                  )}
+                >
+                  <div className="min-w-0 space-y-4">
                     {(draft.executionMode === 'SCRIPT_ONLY' ||
                       draft.executionMode === 'HYBRID_SCRIPT_THEN_AI') && (
                       <div className="space-y-2">
-                        <div className="flex items-center gap-1.5">
-                          <Label htmlFor="pg-script">Script Bash</Label>
-                          <Popover>
-                            <PopoverTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  aria-label="Informações sobre variáveis de ambiente"
-                                  className="inline-flex size-5 items-center justify-center rounded-full text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
-                                >
-                                  <Info className="size-3.5" />
-                                </button>
-                              }
-                            />
-                            <PopoverContent
-                              align="start"
-                              className="w-80 text-xs leading-relaxed"
-                            >
-                              <p className="font-medium text-foreground">
-                                Injeção automática de credenciais
-                              </p>
-                              <p className="mt-1 text-muted-foreground">
-                                As credenciais e recursos vinculados ficam
-                                disponíveis automaticamente no ambiente de
-                                execução. Arraste ou clique nos itens do painel
-                                ao lado para inserir no script.
-                              </p>
-                            </PopoverContent>
-                          </Popover>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Label htmlFor="pg-script">Script Bash</Label>
+                            <Popover>
+                              <PopoverTrigger
+                                render={
+                                  <button
+                                    type="button"
+                                    aria-label="Informações sobre variáveis de ambiente"
+                                    className="inline-flex size-5 items-center justify-center rounded-full text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400"
+                                  >
+                                    <Info className="size-3.5" />
+                                  </button>
+                                }
+                              />
+                              <PopoverContent
+                                align="start"
+                                className="w-80 text-xs leading-relaxed"
+                              >
+                                <p className="font-medium text-foreground">
+                                  Injeção automática de credenciais
+                                </p>
+                                <p className="mt-1 text-muted-foreground">
+                                  As credenciais e recursos vinculados ficam
+                                  disponíveis automaticamente no ambiente de
+                                  execução. Caso queira posicionar variáveis
+                                  manualmente, abra o painel <strong>Recursos</strong>.
+                                </p>
+                              </PopoverContent>
+                            </Popover>
+                          </div>
+
+                          <PromptContextToggleButton
+                            open={showResourcesPanel}
+                            onToggle={() => setShowResourcesPanel((prev) => !prev)}
+                            count={resourcesCount + draft.attachments.length}
+                          />
                         </div>
-                        <Textarea
+                        <BashScriptEditor
                           ref={scriptRef}
                           id="pg-script"
                           rows={draft.executionMode === 'SCRIPT_ONLY' ? 15 : 7}
-                          className={cn(
-                            'font-mono text-xs transition-all',
-                            isDraggingOverEditor &&
-                              'border-primary ring-2 ring-primary/30',
-                          )}
-                          placeholder="#!/usr/bin/env bash&#10;set -euo pipefail&#10;echo 'Coletando informações...'"
+                          placeholder={"#!/usr/bin/env bash\nset -euo pipefail\necho 'Coletando informações...'"}
                           value={draft.scriptContent}
+                          onFocus={() => setLastFocusedEditor('script')}
                           onChange={(e) => updateDraft('scriptContent', e.target.value)}
                           onDragOver={(e) => {
                             e.preventDefault()
@@ -1258,6 +1273,7 @@ export function PlaygroundPage() {
                           }}
                           onDragLeave={() => setIsDraggingOverEditor(false)}
                           onDrop={handleEditorDrop}
+                          isDraggingOver={isDraggingOverEditor}
                           disabled={!canExecute}
                         />
                       </div>
@@ -1296,22 +1312,31 @@ export function PlaygroundPage() {
                                   automaticamente no contexto da IA — você não
                                   precisa escrever variáveis manualmente. Se
                                   quiser referenciar um item específico no
-                                  texto, clique ou arraste do painel ao lado.
+                                  texto, abra o painel <strong>Recursos</strong>.
                                 </p>
                               </PopoverContent>
                             </Popover>
                           </div>
 
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-7 px-2.5 text-xs"
-                            onClick={handleOpenPromptPreview}
-                          >
-                            <Eye className="mr-1.5 size-3.5" />
-                            Visualizar prompt final
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs"
+                              onClick={handleOpenPromptPreview}
+                            >
+                              <Eye className="mr-1.5 size-3.5" />
+                              Visualizar prompt final
+                            </Button>
+                            {draft.executionMode === 'AI_PROMPT' && (
+                              <PromptContextToggleButton
+                                open={showResourcesPanel}
+                                onToggle={() => setShowResourcesPanel((prev) => !prev)}
+                                count={resourcesCount + draft.attachments.length}
+                              />
+                            )}
+                          </div>
                         </div>
                         <Textarea
                           ref={promptRef}
@@ -1324,6 +1349,7 @@ export function PlaygroundPage() {
                           )}
                           placeholder="Ex: Faça uma varredura nessas máquinas SSH e reporte o uso de RAM, uso de disco e de CPU em um resumo bem formatado."
                           value={draft.promptTemplate}
+                          onFocus={() => setLastFocusedEditor('prompt')}
                           onChange={(e) => updateDraft('promptTemplate', e.target.value)}
                           onDragOver={(e) => {
                             e.preventDefault()
@@ -1344,20 +1370,23 @@ export function PlaygroundPage() {
                     )}
                   </div>
 
-                  <div className="lg:col-span-4">
-                    <PromptContextPanel
-                      mode={draft.executionMode}
-                      linkedCredentials={linkedCredentials}
-                      linkedChannels={linkedChannels}
-                      linkedRepositories={linkedRepositories}
-                      linkedAttachments={draft.attachments}
-                      repositoryAccessMode={draft.repositoryAccessMode}
-                      onInsertToken={handleInsertToken}
-                      onGoToResources={() => setConfigTab('resources')}
-                      onGoToAttachments={() => setConfigTab('inputs')}
-                      disabled={!canExecute}
-                    />
-                  </div>
+                  {showResourcesPanel && (
+                    <div>
+                      <PromptContextPanel
+                        mode={draft.executionMode}
+                        linkedCredentials={linkedCredentials}
+                        linkedChannels={linkedChannels}
+                        linkedRepositories={linkedRepositories}
+                        linkedAttachments={draft.attachments}
+                        repositoryAccessMode={draft.repositoryAccessMode}
+                        onInsertToken={handleInsertToken}
+                        onGoToResources={() => setConfigTab('resources')}
+                        onGoToAttachments={() => setConfigTab('inputs')}
+                        onCollapse={() => setShowResourcesPanel(false)}
+                        disabled={!canExecute}
+                      />
+                    </div>
+                  )}
                 </div>
               </TabsContent>
 
@@ -2083,6 +2112,8 @@ export function PlaygroundPage() {
                             size="icon"
                             className="size-8 shrink-0"
                             disabled={!canExecute}
+                            aria-label="Remover argumento"
+                            title="Remover argumento"
                             onClick={() =>
                               updateDraft(
                                 'customArgs',
@@ -2090,7 +2121,7 @@ export function PlaygroundPage() {
                               )
                             }
                           >
-                            <Trash2 className="size-3.5 text-muted-foreground" />
+                            <Trash2 className="size-4 text-destructive" />
                           </Button>
                         </div>
                       ))}

@@ -28,6 +28,7 @@ import { AddPlaygroundExecutions1700000000012 } from './database/migrations/1700
 import { AddPostgresqlCredentialType1700000000013 } from './database/migrations/1700000000013-AddPostgresqlCredentialType';
 import { AddArtifactContainerStorage1700000000014 } from './database/migrations/1700000000014-AddArtifactContainerStorage';
 import { AddAttachments1700000000015 } from './database/migrations/1700000000015-AddAttachments';
+import { AddExecutionResolution1700000000016 } from './database/migrations/1700000000016-AddExecutionResolution';
 import { ExecutionsModule } from './executions/executions.module';
 import { HealthModule } from './health/health.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -68,6 +69,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
           AddPostgresqlCredentialType1700000000013,
           AddArtifactContainerStorage1700000000014,
           AddAttachments1700000000015,
+          AddExecutionResolution1700000000016,
         ],
         migrationsRun: true,
         synchronize: false,
