@@ -41,6 +41,10 @@ export class GitRunnerService {
     return target;
   }
 
+  resolveSafeLocalPath(localPath: string): string {
+    return this.assertSafePath(localPath);
+  }
+
   private assertSafePath(localPath: string): string {
     const resolved = path.resolve(localPath);
     if (!resolved.startsWith(`${this.baseDir}${path.sep}`)) {
