@@ -6,6 +6,7 @@ import { AttachmentsModule } from '../attachments/attachments.module';
 import { ChannelsModule } from '../channels/channels.module';
 import {
   AiProvider,
+  Automation,
   Execution,
   ExecutionArtifact,
   ExecutionAttachment,
@@ -15,7 +16,13 @@ import { ExecutionsService } from './executions.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Execution, ExecutionArtifact, ExecutionAttachment, AiProvider]),
+    TypeOrmModule.forFeature([
+      Execution,
+      ExecutionArtifact,
+      ExecutionAttachment,
+      AiProvider,
+      Automation,
+    ]),
     BullModule.registerQueue({ name: 'automation-executions' }),
     ChannelsModule,
     ArtifactsModule,

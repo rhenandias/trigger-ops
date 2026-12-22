@@ -18,6 +18,7 @@ import {
   Loader2,
   Lock,
   Paperclip,
+  Play,
   RefreshCw,
   RotateCcw,
   Send,
@@ -194,6 +195,7 @@ export function ExecutionDetailPage() {
   const [copiedArtifactId, setCopiedArtifactId] = useState<string | null>(null)
   const [togglingArtifactId, setTogglingArtifactId] = useState<string | null>(null)
   const [canceling, setCanceling] = useState(false)
+  const [rerunning, setRerunning] = useState(false)
   const [togglingResolution, setTogglingResolution] = useState(false)
   const [redeliveringId, setRedeliveringId] = useState<string | null>(null)
   const [artifactDialogOpen, setArtifactDialogOpen] = useState(false)
@@ -234,9 +236,7 @@ export function ExecutionDetailPage() {
     if (!id) return
     const data = await api.getExecution(id)
     setDetail(data)
-    if (data.rawLogs) {
-      setLiveLines(data.rawLogs.split('\n'))
-    }
+    setLiveLines(data.rawLogs ? data.rawLogs.split('\n') : [])
     if (isInitial) {
       const requestedTab = searchParams.get('tab')
       if (requestedTab === 'artifacts') {
@@ -254,6 +254,9 @@ export function ExecutionDetailPage() {
   useEffect(() => {
     if (!id) return
     setInitialTabSet(false)
+    setLiveLines([])
+    setShowRawResponse(false)
+    setShowRawLogs(false)
     fetchDetail(true)
 
     const es = new EventSource(api.getExecutionStreamUrl(id))
@@ -329,6 +332,26 @@ export function ExecutionDetailPage() {
       await fetchDetail(false)
     } finally {
       setCanceling(false)
+    }
+  }
+
+  const handleRerun = async () => {
+    if (!id || rerunning) return
+    setRerunning(true)
+    try {
+      const res = await api.rerunExecution(id)
+      toastSuccess('Nova execução iniciada com os mesmos parâmetros.')
+      navigate(`/executions/${res.executionId}`, {
+        state: location.state,
+      })
+    } catch (err) {
+      toastError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao re-executar este registro.',
+      )
+    } finally {
+      setRerunning(false)
     }
   }
 
@@ -503,6 +526,32 @@ export function ExecutionDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!isRunning &&
+            canEdit &&
+            (detail.triggerType === 'PLAYGROUND'
+              ? Boolean(detail.playgroundConfig)
+              : Boolean(detail.automationId)) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={rerunning}
+                onClick={handleRerun}
+              >
+                {rerunning ? (
+                  <Loader2
+                    className="mr-2 size-4 animate-spin text-sky-600 dark:text-sky-400"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Play
+                    className="mr-2 size-4 text-sky-600 dark:text-sky-400"
+                    aria-hidden="true"
+                  />
+                )}
+                {rerunning ? 'Iniciando...' : 'Re-executar'}
+              </Button>
+            )}
           {canEdit &&
             (detail.isResolved ? (
               <Button
