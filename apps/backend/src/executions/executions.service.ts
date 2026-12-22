@@ -14,6 +14,7 @@ import {
 } from '../common/pagination.util';
 import {
   AiProvider,
+  Automation,
   Execution,
   ExecutionArtifact,
   ExecutionAttachment,
@@ -43,6 +44,8 @@ export class ExecutionsService {
     private readonly executionAttachmentsRepo: Repository<ExecutionAttachment>,
     @InjectRepository(AiProvider)
     private readonly aiProvidersRepo: Repository<AiProvider>,
+    @InjectRepository(Automation)
+    private readonly automationsRepo: Repository<Automation>,
     @InjectQueue('automation-executions')
     private readonly execQueue: Queue,
     private readonly artifactsService: ArtifactsService,
@@ -160,6 +163,223 @@ export class ExecutionsService {
     return {
       executionId: saved.id,
       status: saved.status,
+    };
+  }
+
+  async rerun(
+    id: string,
+    options?: { triggeredBy?: string; authType?: 'jwt' | 'api_key' },
+  ) {
+    const source = await this.executionsRepo.findOne({ where: { id } });
+    if (!source) {
+      throw new NotFoundException('Execução não encontrada.');
+    }
+
+    const sourceAttachmentBindings = await this.executionAttachmentsRepo.find({
+      where: { executionId: source.id },
+      relations: ['attachment'],
+      order: { createdAt: 'ASC' },
+    });
+
+    const clonedInputArgs: Record<string, unknown> =
+      source.inputArgs && typeof source.inputArgs === 'object'
+        ? (JSON.parse(JSON.stringify(source.inputArgs)) as Record<string, unknown>)
+        : {};
+
+    if (
+      source.triggerType === TriggerType.PLAYGROUND ||
+      (!source.automationId && source.playgroundConfig)
+    ) {
+      const cfg = source.playgroundConfig;
+      if (!cfg) {
+        throw new BadRequestException(
+          'Configuração de Playground não encontrada para re-executar este registro.',
+        );
+      }
+
+      const mode = cfg.executionMode ?? ExecutionMode.AI_PROMPT;
+      if (
+        mode === ExecutionMode.SCRIPT_ONLY ||
+        mode === ExecutionMode.HYBRID_SCRIPT_THEN_AI
+      ) {
+        if (!cfg.scriptContent?.trim()) {
+          throw new BadRequestException(
+            'O script Bash desta execução do Playground está vazio.',
+          );
+        }
+      }
+
+      let provider: AiProvider | null = null;
+      if (
+        mode === ExecutionMode.AI_PROMPT ||
+        mode === ExecutionMode.HYBRID_SCRIPT_THEN_AI
+      ) {
+        if (!cfg.aiProviderId) {
+          throw new BadRequestException(
+            'Provedor de IA não definido na configuração original do Playground.',
+          );
+        }
+        if (!cfg.promptTemplate?.trim()) {
+          throw new BadRequestException(
+            'O prompt desta execução do Playground está vazio.',
+          );
+        }
+        provider = await this.aiProvidersRepo.findOne({
+          where: { id: cfg.aiProviderId },
+        });
+        if (!provider) {
+          throw new BadRequestException(
+            'O provedor de IA utilizado na execução original não foi encontrado.',
+          );
+        }
+        if (!provider.isEnabled) {
+          throw new BadRequestException(
+            `O provedor "${provider.name}" está desabilitado.`,
+          );
+        }
+      }
+
+      const playgroundAttachmentIds = Array.from(
+        new Set(
+          sourceAttachmentBindings
+            .filter((b) => Boolean(b.attachment))
+            .map((b) => b.attachmentId),
+        ),
+      );
+
+      const clonedPlaygroundConfig: PlaygroundExecutionConfig = {
+        ...(JSON.parse(JSON.stringify(cfg)) as PlaygroundExecutionConfig),
+        attachmentIds: playgroundAttachmentIds,
+      };
+
+      const exec = this.executionsRepo.create({
+        automationId: null,
+        triggerType: TriggerType.PLAYGROUND,
+        triggeredBy: options?.triggeredBy || 'playground',
+        status: ExecutionStatus.QUEUED,
+        inputArgs: clonedInputArgs,
+        playgroundConfig: clonedPlaygroundConfig,
+        aiProviderUsed: provider?.slug ?? null,
+        aiModelUsed: clonedPlaygroundConfig.aiModel || provider?.defaultModel || null,
+        rawLogs: '',
+      });
+
+      const saved = await this.executionsRepo.save(exec);
+      if (playgroundAttachmentIds.length > 0) {
+        await this.attachmentsService.bindExecutionAttachments(
+          saved.id,
+          playgroundAttachmentIds.map((attachmentId) => ({
+            attachmentId,
+            origin: ExecutionAttachmentOrigin.ADHOC,
+          })),
+        );
+      }
+
+      await this.execQueue.add(
+        'run-execution',
+        { executionId: saved.id },
+        {
+          jobId: saved.id,
+          removeOnComplete: 500,
+          removeOnFail: 500,
+        },
+      );
+
+      return {
+        executionId: saved.id,
+        status: saved.status,
+        automationId: null,
+        automationSlug: 'playground',
+      };
+    }
+
+    if (!source.automationId) {
+      throw new BadRequestException(
+        'Esta execução não possui automação associada para re-execução.',
+      );
+    }
+
+    const automation = await this.automationsRepo.findOne({
+      where: { id: source.automationId },
+      relations: ['aiProvider', 'attachments', 'attachments.attachment'],
+    });
+    if (!automation) {
+      throw new BadRequestException(
+        'A automação vinculada a esta execução foi removida e não pode ser re-executada.',
+      );
+    }
+    if (!automation.isEnabled) {
+      throw new BadRequestException(
+        'Esta automação está pausada e não pode ser executada.',
+      );
+    }
+
+    const triggerType =
+      options?.authType === 'api_key' ? TriggerType.API : TriggerType.MANUAL;
+
+    const exec = this.executionsRepo.create({
+      automationId: automation.id,
+      triggerType,
+      triggeredBy: options?.triggeredBy || 'operador',
+      status: ExecutionStatus.QUEUED,
+      inputArgs: clonedInputArgs,
+      aiProviderUsed:
+        automation.executionMode === ExecutionMode.SCRIPT_ONLY
+          ? null
+          : (automation.aiProvider?.slug ?? null),
+      aiModelUsed:
+        automation.executionMode === ExecutionMode.SCRIPT_ONLY
+          ? null
+          : (automation.aiModel ?? automation.aiProvider?.defaultModel ?? null),
+      rawLogs: '',
+    });
+
+    const saved = await this.executionsRepo.save(exec);
+
+    const fixedAttachments = (automation.attachments ?? [])
+      .filter((a) => Boolean(a.attachment) && Boolean(a.attachment.storagePath))
+      .map((a) => ({
+        attachmentId: a.attachmentId,
+        origin: ExecutionAttachmentOrigin.AUTOMATION,
+      }));
+    const sourceAdhocAttachmentIds = Array.from(
+      new Set(
+        sourceAttachmentBindings
+          .filter(
+            (b) =>
+              Boolean(b.attachment) &&
+              b.origin === ExecutionAttachmentOrigin.ADHOC,
+          )
+          .map((b) => b.attachmentId),
+      ),
+    );
+    const adhocBindings = sourceAdhocAttachmentIds.map((attachmentId) => ({
+      attachmentId,
+      origin: ExecutionAttachmentOrigin.ADHOC,
+    }));
+
+    if (fixedAttachments.length > 0 || adhocBindings.length > 0) {
+      await this.attachmentsService.bindExecutionAttachments(saved.id, [
+        ...fixedAttachments,
+        ...adhocBindings,
+      ]);
+    }
+
+    await this.execQueue.add(
+      'run-automation',
+      { executionId: saved.id },
+      {
+        jobId: saved.id,
+        removeOnComplete: 200,
+        removeOnFail: 200,
+      },
+    );
+
+    return {
+      executionId: saved.id,
+      status: saved.status,
+      automationId: automation.id,
+      automationSlug: automation.slug,
     };
   }
 
