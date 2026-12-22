@@ -163,6 +163,7 @@ export class WebhooksService {
     const filterCheck = this.matchesFilter(automation.webhookFilterExpr, params.payload);
     if (!filterCheck.matched) {
       const now = new Date();
+      const autoResolve = Boolean(automation.webhookAutoResolveSkipped);
       const skipped = this.executionsRepo.create({
         automationId: automation.id,
         triggerType: TriggerType.WEBHOOK,
@@ -177,6 +178,9 @@ export class WebhooksService {
         startedAt: now,
         finishedAt: now,
         durationMs: 0,
+        isResolved: autoResolve,
+        resolvedAt: autoResolve ? now : null,
+        resolvedBy: autoResolve ? 'filtro determinístico' : null,
       });
       const savedSkipped = await this.executionsRepo.save(skipped);
       this.logger.log(

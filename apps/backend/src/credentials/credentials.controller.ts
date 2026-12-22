@@ -20,9 +20,25 @@ export class CredentialsController {
 
   @Get()
   @ApiQuery({ name: 'type', enum: CredentialType, required: false })
-  @ApiOperation({ summary: 'Lista credenciais cadastradas (sem segredos)' })
-  list(@Query('type') type?: CredentialType) {
-    return this.credentialsService.list(type);
+  @ApiQuery({ name: 'testStatus', enum: ['OK', 'ERROR', 'UNTESTED'], required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista credenciais cadastradas (sem segredos) com paginação' })
+  list(
+    @Query('type') type?: CredentialType,
+    @Query('testStatus') testStatus?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.credentialsService.list({
+      type,
+      testStatus,
+      search,
+      page,
+      perPage,
+    });
   }
 
   @Get(':id')

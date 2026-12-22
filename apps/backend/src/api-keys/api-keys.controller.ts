@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedPrincipal, CurrentUser } from '../auth/current-user.decorator';
 import { ApiKeysService } from './api-keys.service';
 import { CreateApiKeyDto } from './dto/create-api-key.dto';
@@ -12,9 +12,17 @@ export class ApiKeysController {
   constructor(private readonly apiKeysService: ApiKeysService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar API Keys do usuário autenticado' })
-  list(@CurrentUser() user: AuthenticatedPrincipal) {
-    return this.apiKeysService.listByUser(user.userId);
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Listar API Keys do usuário autenticado com paginação' })
+  list(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.apiKeysService.listByUser(user.userId, { search, page, perPage });
   }
 
   @Post()

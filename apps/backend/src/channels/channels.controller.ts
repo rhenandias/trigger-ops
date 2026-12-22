@@ -6,10 +6,11 @@ import {
   Param,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../auth/roles.decorator';
-import { UserRole } from '../database/entities';
+import { NotificationChannelType, UserRole } from '../database/entities';
 import { ChannelsService } from './channels.service';
 import { CreateChannelDto, TestChannelDto, UpdateChannelDto } from './dto/channel.dto';
 
@@ -26,9 +27,26 @@ export class ChannelsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Lista todos os canais de notificação cadastrados (sem segredos)' })
-  list() {
-    return this.channelsService.list();
+  @ApiQuery({ name: 'type', enum: NotificationChannelType, required: false })
+  @ApiQuery({ name: 'status', enum: ['ENABLED', 'DISABLED'], required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista os canais de notificação cadastrados (sem segredos) com paginação' })
+  list(
+    @Query('type') type?: NotificationChannelType,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.channelsService.list({
+      type,
+      status,
+      search,
+      page,
+      perPage,
+    });
   }
 
   @Get(':id')

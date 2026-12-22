@@ -61,6 +61,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
+import {
+  paginateClientList,
+  usePersistedListFilters,
+  usePersistedTablePagination,
+} from '@/contexts/list-state-context'
 import type {
   MetricsBranchScope,
   MetricsTimelineGranularity,
@@ -262,14 +268,48 @@ export function RepositoryMetricsDashboard({
   defaultBranchLabel,
   onSelectRepository,
 }: RepositoryMetricsDashboardProps) {
+  const scopeKey =
+    mode === 'global' ? 'global' : metrics?.scope.repositoryId || 'single'
+
   const [timelineMode, setTimelineMode] = useState<'commits' | 'churn'>('commits')
   const [detailTab, setDetailTab] = useState<string>(
     mode === 'global' ? 'projects' : 'branches',
   )
-  const [branchFilter, setBranchFilter] = useState<'all' | 'unmerged' | 'merged' | 'stale'>('all')
-  const [branchSearch, setBranchSearch] = useState('')
-  const [authorSearch, setAuthorSearch] = useState('')
-  const [projectSearch, setProjectSearch] = useState('')
+  const {
+    search: projectSearch,
+    setSearch: setProjectSearch,
+    page: projectsPage,
+    setPage: setProjectsPage,
+    perPage: projectsPerPage,
+    setPerPage: setProjectsPerPage,
+  } = usePersistedListFilters(`metrics_projects_${scopeKey}`)
+
+  const {
+    search: branchSearch,
+    setSearch: setBranchSearch,
+    filterValues: branchFilterState,
+    setFilterValues: setBranchFilterState,
+    page: branchesPage,
+    setPage: setBranchesPage,
+    perPage: branchesPerPage,
+    setPerPage: setBranchesPerPage,
+  } = usePersistedListFilters(`metrics_branches_${scopeKey}`)
+  const branchFilter =
+    (branchFilterState.state as 'all' | 'unmerged' | 'merged' | 'stale') || 'all'
+  const setBranchFilter = (next: 'all' | 'unmerged' | 'merged' | 'stale') =>
+    setBranchFilterState(next === 'all' ? {} : { state: next })
+
+  const {
+    search: authorSearch,
+    setSearch: setAuthorSearch,
+    page: authorsPage,
+    setPage: setAuthorsPage,
+    perPage: authorsPerPage,
+    setPerPage: setAuthorsPerPage,
+  } = usePersistedListFilters(`metrics_authors_${scopeKey}`)
+
+  const commitsPag = usePersistedTablePagination(`metrics_commits_${scopeKey}`)
+  const hotfilesPag = usePersistedTablePagination(`metrics_hotfiles_${scopeKey}`)
 
   const selectedPeriodLabel =
     METRICS_PERIOD_OPTIONS.find((opt) => opt.value === days)?.label ?? 'Últimos 90 dias'
@@ -390,6 +430,37 @@ export function RepositoryMetricsDashboard({
         p.defaultBranch.toLowerCase().includes(q),
     )
   }, [metrics, projectSearch])
+
+  const pagedProjects = useMemo(
+    () => paginateClientList(filteredProjects, projectsPage, projectsPerPage),
+    [filteredProjects, projectsPage, projectsPerPage],
+  )
+  const pagedBranches = useMemo(
+    () => paginateClientList(filteredBranches, branchesPage, branchesPerPage),
+    [filteredBranches, branchesPage, branchesPerPage],
+  )
+  const pagedAuthors = useMemo(
+    () => paginateClientList(filteredAuthors, authorsPage, authorsPerPage),
+    [filteredAuthors, authorsPage, authorsPerPage],
+  )
+  const pagedCommits = useMemo(
+    () =>
+      paginateClientList(
+        metrics?.recentCommits ?? [],
+        commitsPag.page,
+        commitsPag.perPage,
+      ),
+    [metrics?.recentCommits, commitsPag.page, commitsPag.perPage],
+  )
+  const pagedHotFiles = useMemo(
+    () =>
+      paginateClientList(
+        metrics?.hotFiles ?? [],
+        hotfilesPag.page,
+        hotfilesPag.perPage,
+      ),
+    [metrics?.hotFiles, hotfilesPag.page, hotfilesPag.perPage],
+  )
 
   const totalChurn = (metrics?.summary.insertions ?? 0) + (metrics?.summary.deletions ?? 0)
   const insertionRatioPct =
@@ -1324,7 +1395,7 @@ export function RepositoryMetricsDashboard({
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {filteredProjects.length === 0 ? (
+                          {pagedProjects.items.length === 0 ? (
                             <TableRow>
                               <TableCell
                                 colSpan={onSelectRepository ? 8 : 7}
@@ -1334,7 +1405,7 @@ export function RepositoryMetricsDashboard({
                               </TableCell>
                             </TableRow>
                           ) : (
-                            filteredProjects.map((proj) => (
+                            pagedProjects.items.map((proj) => (
                               <TableRow
                                 key={proj.repositoryId}
                                 className={
@@ -1405,6 +1476,15 @@ export function RepositoryMetricsDashboard({
                         </TableBody>
                       </Table>
                     </div>
+
+                    <TablePaginationBar
+                      total={pagedProjects.total}
+                      page={pagedProjects.page}
+                      perPage={pagedProjects.perPage}
+                      totalPages={pagedProjects.totalPages}
+                      onPageChange={setProjectsPage}
+                      onPerPageChange={setProjectsPerPage}
+                    />
                   </CardContent>
                 </Card>
               </TabsContent>
@@ -1490,7 +1570,7 @@ export function RepositoryMetricsDashboard({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {filteredBranches.length === 0 ? (
+                        {pagedBranches.items.length === 0 ? (
                           <TableRow>
                             <TableCell
                               colSpan={mode === 'global' ? 7 : 6}
@@ -1502,7 +1582,7 @@ export function RepositoryMetricsDashboard({
                             </TableCell>
                           </TableRow>
                         ) : (
-                          filteredBranches.map((br) => (
+                          pagedBranches.items.map((br) => (
                             <TableRow key={`${br.repositoryId}::${br.name}`}>
                               <TableCell className="font-mono text-xs font-medium">
                                 <div className="flex items-center gap-1.5">
@@ -1603,6 +1683,15 @@ export function RepositoryMetricsDashboard({
                       </TableBody>
                     </Table>
                   </div>
+
+                  <TablePaginationBar
+                    total={pagedBranches.total}
+                    page={pagedBranches.page}
+                    perPage={pagedBranches.perPage}
+                    totalPages={pagedBranches.totalPages}
+                    onPageChange={setBranchesPage}
+                    onPerPageChange={setBranchesPerPage}
+                  />
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1649,7 +1738,7 @@ export function RepositoryMetricsDashboard({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {filteredAuthors.length === 0 ? (
+                        {pagedAuthors.items.length === 0 ? (
                           <TableRow>
                             <TableCell
                               colSpan={mode === 'global' ? 9 : 8}
@@ -1659,7 +1748,7 @@ export function RepositoryMetricsDashboard({
                             </TableCell>
                           </TableRow>
                         ) : (
-                          filteredAuthors.map((author) => (
+                          pagedAuthors.items.map((author) => (
                             <TableRow key={`${author.email}::${author.name}`}>
                               <TableCell>
                                 <div className="flex items-center gap-2.5">
@@ -1720,6 +1809,15 @@ export function RepositoryMetricsDashboard({
                       </TableBody>
                     </Table>
                   </div>
+
+                  <TablePaginationBar
+                    total={pagedAuthors.total}
+                    page={pagedAuthors.page}
+                    perPage={pagedAuthors.perPage}
+                    totalPages={pagedAuthors.totalPages}
+                    onPageChange={setAuthorsPage}
+                    onPerPageChange={setAuthorsPerPage}
+                  />
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1756,7 +1854,7 @@ export function RepositoryMetricsDashboard({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {metrics.recentCommits.length === 0 ? (
+                        {pagedCommits.items.length === 0 ? (
                           <TableRow>
                             <TableCell
                               colSpan={mode === 'global' ? 6 : 5}
@@ -1766,7 +1864,7 @@ export function RepositoryMetricsDashboard({
                             </TableCell>
                           </TableRow>
                         ) : (
-                          metrics.recentCommits.map((cm) => (
+                          pagedCommits.items.map((cm) => (
                             <TableRow key={`${cm.repositoryId}::${cm.sha}`}>
                               <TableCell className="font-mono text-xs">
                                 <div className="flex items-center gap-1.5">
@@ -1841,6 +1939,15 @@ export function RepositoryMetricsDashboard({
                       </TableBody>
                     </Table>
                   </div>
+
+                  <TablePaginationBar
+                    total={pagedCommits.total}
+                    page={pagedCommits.page}
+                    perPage={pagedCommits.perPage}
+                    totalPages={pagedCommits.totalPages}
+                    onPageChange={commitsPag.setPage}
+                    onPerPageChange={commitsPag.setPerPage}
+                  />
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1875,7 +1982,7 @@ export function RepositoryMetricsDashboard({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {metrics.hotFiles.length === 0 ? (
+                        {pagedHotFiles.items.length === 0 ? (
                           <TableRow>
                             <TableCell
                               colSpan={mode === 'global' ? 6 : 5}
@@ -1885,7 +1992,7 @@ export function RepositoryMetricsDashboard({
                             </TableCell>
                           </TableRow>
                         ) : (
-                          metrics.hotFiles.map((file) => (
+                          pagedHotFiles.items.map((file) => (
                             <TableRow key={`${file.repositoryId}::${file.path}`}>
                               <TableCell className="max-w-md truncate font-mono text-xs" title={file.path}>
                                 <div className="flex items-center gap-1.5">
@@ -1926,6 +2033,15 @@ export function RepositoryMetricsDashboard({
                       </TableBody>
                     </Table>
                   </div>
+
+                  <TablePaginationBar
+                    total={pagedHotFiles.total}
+                    page={pagedHotFiles.page}
+                    perPage={pagedHotFiles.perPage}
+                    totalPages={pagedHotFiles.totalPages}
+                    onPageChange={hotfilesPag.setPage}
+                    onPerPageChange={hotfilesPag.setPerPage}
+                  />
                 </CardContent>
               </Card>
             </TabsContent>

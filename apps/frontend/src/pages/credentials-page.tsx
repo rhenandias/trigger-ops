@@ -21,7 +21,8 @@ import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
-import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
+import { hasActiveFilters } from '@/lib/list-filters'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
@@ -478,10 +479,21 @@ export function CredentialsPage() {
 
   const [schemas, setSchemas] = useState<CredentialTypeSchema[]>([])
   const [items, setItems] = useState<CredentialItem[]>([])
+  const [sshCredentials, setSshCredentials] = useState<CredentialItem[]>([])
+  const [totalItems, setTotalItems] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
   const [viewMode, setViewMode] = useViewMode('credentials', 'table')
   const [loading, setLoading] = useState(true)
-  const { search, setSearch, filterValues, setFilterValues } =
-    usePersistedListFilters('credentials')
+  const {
+    search,
+    setSearch,
+    filterValues,
+    setFilterValues,
+    page,
+    setPage,
+    perPage,
+    setPerPage,
+  } = usePersistedListFilters('credentials')
 
   // Modal do catálogo de integrações
   const [catalogOpen, setCatalogOpen] = useState(false)
@@ -507,16 +519,36 @@ export function CredentialsPage() {
     testedAt: string
   } | null>(null)
 
-  const loadData = async () => {
-    setLoading(true)
+  const loadAuxData = async () => {
     try {
-      const [schemaList, credList] = await Promise.all([
+      const [schemaList, sshRes] = await Promise.all([
         api.getCredentialTypes(),
-        api.listCredentials(),
+        api.listCredentials({ type: 'SSH', perPage: 500 }),
       ])
       setSchemas(schemaList)
-      setItems(credList)
-      return credList
+      setSshCredentials(sshRes.items)
+    } catch {
+      // silencioso
+    }
+  }
+
+  const loadCredentials = async () => {
+    setLoading(true)
+    try {
+      const credRes = await api.listCredentials({
+        type: (filterValues.type as CredentialType) || undefined,
+        testStatus: filterValues.testStatus || undefined,
+        search: search.trim() || undefined,
+        page,
+        perPage,
+      })
+      setItems(credRes.items)
+      setTotalItems(credRes.total)
+      setTotalPages(credRes.totalPages)
+      if (credRes.page !== page) {
+        setPage(credRes.page)
+      }
+      return credRes.items
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao carregar credenciais.')
       return []
@@ -525,9 +557,22 @@ export function CredentialsPage() {
     }
   }
 
+  const loadData = async () => {
+    const [credList] = await Promise.all([loadCredentials(), loadAuxData()])
+    return credList
+  }
+
   useEffect(() => {
-    loadData()
+    void loadAuxData()
   }, [])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadCredentials()
+    }, 150)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, filterValues, page, perPage])
 
   const activeSchema = schemas.find((s) => s.type === formType)
 
@@ -559,19 +604,13 @@ export function CredentialsPage() {
     [schemas, items],
   )
 
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      const schemaLabel = schemas.find((s) => s.type === item.type)?.label
-      if (!matchesSearchQuery(search, item.name, item.slug, item.type, schemaLabel)) {
-        return false
-      }
-      if (filterValues.type && item.type !== filterValues.type) return false
-      if (filterValues.testStatus && item.lastTestStatus !== filterValues.testStatus) {
-        return false
-      }
-      return true
-    })
-  }, [items, schemas, search, filterValues])
+  const filteredItems = items
+  const modalCandidateItems = useMemo(() => {
+    const byId = new Map<string, CredentialItem>()
+    for (const c of sshCredentials) byId.set(c.id, c)
+    for (const c of items) byId.set(c.id, c)
+    return Array.from(byId.values())
+  }, [sshCredentials, items])
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
   const visibleIds = useMemo(() => filteredItems.map((item) => item.id), [filteredItems])
@@ -830,11 +869,7 @@ export function CredentialsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">
-              Credenciais cadastradas (
-              {filteredItems.length === items.length
-                ? items.length
-                : `${filteredItems.length} de ${items.length}`}
-              )
+              Credenciais cadastradas ({totalItems.toLocaleString('pt-BR')})
             </CardTitle>
             <CardDescription>
               Clique em uma credencial para editar parâmetros, rotacionar segredos ou testar a conexão.
@@ -953,6 +988,16 @@ export function CredentialsPage() {
                 )}
               </TableBody>
             </Table>
+
+            <TablePaginationBar
+              total={totalItems}
+              page={page}
+              perPage={perPage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
       ) : loading ? (
@@ -1056,6 +1101,18 @@ export function CredentialsPage() {
         </div>
       )}
 
+      {viewMode !== 'table' && filteredItems.length > 0 && (
+        <TablePaginationBar
+          total={totalItems}
+          page={page}
+          perPage={perPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPerPageChange={setPerPage}
+          disabled={loading}
+        />
+      )}
+
       {/* Modal Catálogo de Integrações */}
       <CredentialCatalogDialog
         open={catalogOpen}
@@ -1138,7 +1195,7 @@ export function CredentialsPage() {
                         renderDynamicField(field, {
                           isEditMode: true,
                           canEdit,
-                          items,
+                          items: modalCandidateItems,
                           editingId: editing.id,
                           editingMetadata: editing.metadata,
                           formFields,
@@ -1273,7 +1330,7 @@ export function CredentialsPage() {
                     renderDynamicField(field, {
                       isEditMode: false,
                       canEdit: true,
-                      items,
+                      items: modalCandidateItems,
                       editingId: null,
                       formFields,
                       setFormFields,

@@ -191,6 +191,14 @@ export class CreateAutomationDto {
   @IsObject()
   webhookFilterExpr?: Record<string, unknown> | null;
 
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Marca automaticamente execuções ignoradas pelo filtro do webhook como resolvidas',
+  })
+  @IsOptional()
+  @IsBoolean()
+  webhookAutoResolveSkipped?: boolean;
+
   @ApiPropertyOptional({ default: false, description: 'Habilita a geração de artefatos Markdown pelo agente' })
   @IsOptional()
   @IsBoolean()
@@ -365,6 +373,13 @@ export class UpdateAutomationDto {
   @IsOptional()
   @IsObject()
   webhookFilterExpr?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
+    description: 'Marca automaticamente execuções ignoradas pelo filtro do webhook como resolvidas',
+  })
+  @IsOptional()
+  @IsBoolean()
+  webhookAutoResolveSkipped?: boolean;
 
   @ApiPropertyOptional({ description: 'Habilita a geração de artefatos Markdown pelo agente' })
   @IsOptional()

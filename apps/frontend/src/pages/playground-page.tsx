@@ -439,24 +439,24 @@ export function PlaygroundPage() {
     let active = true
     setLoadingCatalogs(true)
     Promise.all([
-      api.listAiProviders(),
-      api.listCredentials(),
-      api.listChannels(),
-      api.listRepositories().catch(() => ({ items: [] as CodeRepositoryItem[] })),
-      api.listAutomations(),
+      api.listAiProviders({ perPage: 500 }),
+      api.listCredentials({ perPage: 500 }),
+      api.listChannels({ perPage: 500 }),
+      api.listRepositories({ perPage: 500 }).catch(() => ({ items: [] as CodeRepositoryItem[] })),
+      api.listAutomations({ perPage: 500 }),
     ])
-      .then(([provs, creds, chans, reposRes, autos]) => {
+      .then(([provsRes, credsRes, chansRes, reposRes, autosRes]) => {
         if (!active) return
-        setProviders(provs)
-        setCredentials(creds)
-        setChannels(chans)
+        setProviders(provsRes.items)
+        setCredentials(credsRes.items)
+        setChannels(chansRes.items)
         setRepositories(reposRes.items ?? [])
-        setAutomations(autos)
+        setAutomations(autosRes.items)
 
         // Se nenhum provedor estiver selecionado no rascunho, pré-seleciona o primeiro ativo
         setDraft((prev) => {
           if (prev.aiProviderId !== 'none') return prev
-          const firstEnabled = provs.find((p) => p.isEnabled)
+          const firstEnabled = provsRes.items.find((p) => p.isEnabled)
           if (!firstEnabled) return prev
           return { ...prev, aiProviderId: firstEnabled.id }
         })

@@ -1750,7 +1750,7 @@ export class RepositoryMetricsService {
 
     const authors: RepositoryAuthorMetric[] = Array.from(authorsMap.values())
       .sort((a, b) => b.commits - a.commits || b.insertions + b.deletions - (a.insertions + a.deletions))
-      .slice(0, 50)
+      .slice(0, 2000)
       .map((a) => ({
         name: a.name,
         email: a.email,
@@ -1773,7 +1773,7 @@ export class RepositoryMetricsService {
         if (a.isMerged !== b.isMerged) return a.isMerged ? 1 : -1;
         return Date.parse(b.lastCommitAt) - Date.parse(a.lastCommitAt);
       })
-      .slice(0, 200);
+      .slice(0, 2000);
 
     const openBranchesCount = allOpenBranches.length;
     const staleBranchesCount = allOpenBranches.filter((b) => b.isStale).length;
@@ -1787,11 +1787,11 @@ export class RepositoryMetricsService {
         churn: f.insertions + f.deletions,
       }))
       .sort((a, b) => b.commits - a.commits || b.churn - a.churn)
-      .slice(0, 20);
+      .slice(0, 2000);
 
     const recentCommits: RepositoryRecentCommitMetric[] = [...effectiveCommits]
       .sort((a, b) => b.committerDate.getTime() - a.committerDate.getTime())
-      .slice(0, 25)
+      .slice(0, 2000)
       .map((c) => ({
         repositoryId: c.repositoryId,
         repositoryName: c.repositoryName,

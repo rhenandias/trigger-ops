@@ -14,6 +14,10 @@ import * as path from 'path';
 import { Client as PgClient } from 'pg';
 import { Repository } from 'typeorm';
 import { promisify } from 'util';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { CryptoService } from '../crypto/crypto.service';
 import {
   Credential,
@@ -269,13 +273,63 @@ export class CredentialsService {
     };
   }
 
-  async list(type?: CredentialType) {
-    const where = type ? { type } : {};
-    const items = await this.credentialsRepo.find({
-      where,
-      order: { createdAt: 'DESC' },
+  async list(filters?: {
+    type?: CredentialType;
+    testStatus?: string;
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
     });
-    return items.map((c) => this.sanitize(c));
+
+    const qb = this.credentialsRepo
+      .createQueryBuilder('cred')
+      .orderBy('cred.createdAt', 'DESC');
+
+    if (
+      filters?.type &&
+      Object.values(CredentialType).includes(filters.type)
+    ) {
+      qb.andWhere('cred.type = :type', { type: filters.type });
+    }
+    if (
+      filters?.testStatus &&
+      Object.values(CredentialTestStatus).includes(
+        filters.testStatus as CredentialTestStatus,
+      )
+    ) {
+      qb.andWhere('cred.lastTestStatus = :testStatus', {
+        testStatus: filters.testStatus,
+      });
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        `(LOWER(cred.name) LIKE :q OR LOWER(cred.slug) LIKE :q OR LOWER(CAST(cred.type AS text)) LIKE :q)`,
+        { q },
+      );
+    }
+
+    let effectivePage = page;
+    let [items, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (items.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      items = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    return buildPaginatedResult(
+      items.map((c) => this.sanitize(c)),
+      total,
+      effectivePage,
+      perPage,
+    );
   }
 
   async findOne(id: string) {

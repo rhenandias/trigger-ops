@@ -7,6 +7,10 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
 import { Repository } from 'typeorm';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { User, UserRole } from '../database/entities';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -30,9 +34,45 @@ export class UsersService {
     };
   }
 
-  async list() {
-    const users = await this.usersRepo.find({ order: { createdAt: 'DESC' } });
-    return users.map((u) => this.sanitize(u));
+  async list(filters?: {
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
+    });
+
+    const qb = this.usersRepo
+      .createQueryBuilder('u')
+      .orderBy('u.createdAt', 'DESC');
+
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        `(LOWER(u.name) LIKE :q OR LOWER(u.email) LIKE :q OR LOWER(CAST(u.role AS text)) LIKE :q)`,
+        { q },
+      );
+    }
+
+    let effectivePage = page;
+    let [users, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (users.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      users = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    return buildPaginatedResult(
+      users.map((u) => this.sanitize(u)),
+      total,
+      effectivePage,
+      perPage,
+    );
   }
 
   async create(dto: CreateUserDto) {

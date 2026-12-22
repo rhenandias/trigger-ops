@@ -26,6 +26,7 @@ import {
 } from '@/components/data-list-toolbar'
 import { hasActiveFilters } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import {
@@ -82,6 +83,8 @@ export function ArtifactsPage() {
 
   const [viewMode, setViewMode] = useViewMode('artifacts', 'table')
   const [items, setItems] = useState<ArtifactSummary[]>([])
+  const [totalItems, setTotalItems] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
   const [automations, setAutomations] = useState<AutomationItem[]>([])
   const [loading, setLoading] = useState(true)
   const {
@@ -89,6 +92,10 @@ export function ArtifactsPage() {
     setSearch,
     filterValues,
     setFilterValues,
+    page,
+    setPage,
+    perPage,
+    setPerPage,
     buildDetailNavState,
   } = usePersistedListFilters('artifacts')
   const [togglingId, setTogglingId] = useState<string | null>(null)
@@ -163,7 +170,7 @@ export function ArtifactsPage() {
       const visibilityFilter = filterValues.visibility
       const automationFilter = filterValues.automationId
       const extensionFilter = filterValues.extension
-      const [artList, autoList] = await Promise.all([
+      const [artRes, autoList] = await Promise.all([
         api.listArtifacts({
           automationId: automationFilter || undefined,
           extension: extensionFilter || undefined,
@@ -174,10 +181,22 @@ export function ArtifactsPage() {
                 ? 'false'
                 : undefined,
           search: search.trim() || undefined,
+          page,
+          perPage,
         }),
-        automations.length === 0 ? api.listAutomations() : Promise.resolve(automations),
+        automations.length === 0
+          ? api
+              .listAutomations({ perPage: 500 })
+              .then((res) => res.items)
+              .catch(() => [])
+          : Promise.resolve(automations),
       ])
-      setItems(artList)
+      setItems(artRes.items)
+      setTotalItems(artRes.total)
+      setTotalPages(artRes.totalPages)
+      if (artRes.page !== page) {
+        setPage(artRes.page)
+      }
       if (automations.length === 0) setAutomations(autoList)
     } finally {
       setLoading(false)
@@ -189,7 +208,7 @@ export function ArtifactsPage() {
       loadData()
     }, 150)
     return () => clearTimeout(timer)
-  }, [filterValues, search])
+  }, [filterValues, search, page, perPage])
 
   const handleTogglePublic = async (item: ArtifactSummary, nextPublic: boolean) => {
     setTogglingId(item.id)
@@ -235,11 +254,11 @@ export function ArtifactsPage() {
   const handleDelete = async (id: string) => {
     await api.deleteArtifact(id)
     removeSelected(id)
-    setItems((prev) => prev.filter((a) => a.id !== id))
     if (selectedArtifact?.id === id) {
       setViewerOpen(false)
       setSelectedArtifact(null)
     }
+    await loadData()
   }
 
   const handleBulkDelete = async () => {
@@ -256,11 +275,11 @@ export function ArtifactsPage() {
     if (succeededIds.length > 0) {
       const removedSet = new Set(succeededIds)
       removeManySelected(succeededIds)
-      setItems((prev) => prev.filter((a) => !removedSet.has(a.id)))
       if (selectedArtifact && removedSet.has(selectedArtifact.id)) {
         setViewerOpen(false)
         setSelectedArtifact(null)
       }
+      await loadData()
     }
 
     if (failedCount === 0) {
@@ -538,6 +557,16 @@ export function ArtifactsPage() {
                 )}
               </TableBody>
             </Table>
+
+            <TablePaginationBar
+              total={totalItems}
+              page={page}
+              perPage={perPage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
       ) : loading ? (
@@ -725,6 +754,18 @@ export function ArtifactsPage() {
             </Card>
           ))}
         </div>
+      )}
+
+      {viewMode !== 'table' && items.length > 0 && (
+        <TablePaginationBar
+          total={totalItems}
+          page={page}
+          perPage={perPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPerPageChange={setPerPage}
+          disabled={loading}
+        />
       )}
 
       {/* Modal de Leitura Rápida */}
