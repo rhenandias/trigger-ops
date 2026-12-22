@@ -1224,6 +1224,13 @@ export const api = {
     return request<PaginatedResponse<ExecutionSummary>>(qs ? `/executions?${qs}` : '/executions')
   },
   getExecution: (id: string) => request<ExecutionDetail>(`/executions/${id}`),
+  rerunExecution: (id: string) =>
+    request<{
+      executionId: string
+      status: ExecutionStatus
+      automationId: string | null
+      automationSlug: string
+    }>(`/executions/${id}/rerun`, { method: 'POST' }),
   cancelExecution: (id: string) =>
     request<{ id: string; status: string }>(`/executions/${id}/cancel`, { method: 'POST' }),
   updateExecutionResolution: (id: string, isResolved: boolean) =>

@@ -1,10 +1,10 @@
 import { Body, Controller, Delete, Get, MessageEvent, Param, Patch, Post, Query, Sse } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Observable } from 'rxjs';
-import { CurrentUser } from '../auth/current-user.decorator';
+import { AuthenticatedPrincipal, CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { ChannelsService } from '../channels/channels.service';
-import { ExecutionStatus, TriggerType, User, UserRole } from '../database/entities';
+import { ExecutionStatus, TriggerType, UserRole } from '../database/entities';
 import {
   BulkExecutionIdsDto,
   BulkExecutionResolutionDto,
@@ -75,7 +75,7 @@ export class ExecutionsController {
   @Post('playground')
   @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   @ApiOperation({ summary: 'Executa uma configuração volátil de Playground (registra histórico e artefatos)' })
-  executePlayground(@Body() dto: PlaygroundExecuteDto, @CurrentUser() user?: User) {
+  executePlayground(@Body() dto: PlaygroundExecuteDto, @CurrentUser() user?: AuthenticatedPrincipal) {
     return this.executionsService.executePlayground(
       dto,
       user?.email ?? user?.name ?? 'playground',
@@ -85,7 +85,7 @@ export class ExecutionsController {
   @Patch('bulk/resolution')
   @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   @ApiOperation({ summary: 'Marca múltiplas execuções como resolvidas ou em aberto' })
-  bulkUpdateResolution(@Body() dto: BulkExecutionResolutionDto, @CurrentUser() user?: User) {
+  bulkUpdateResolution(@Body() dto: BulkExecutionResolutionDto, @CurrentUser() user?: AuthenticatedPrincipal) {
     return this.executionsService.bulkUpdateResolution(
       dto.ids,
       dto.isResolved,
@@ -112,6 +112,19 @@ export class ExecutionsController {
     return this.executionsService.createLogStream(id);
   }
 
+  @Post(':id/rerun')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({
+    summary:
+      'Re-executa um registro existente criando uma nova execução com os mesmos parâmetros',
+  })
+  rerun(@Param('id') id: string, @CurrentUser() user?: AuthenticatedPrincipal) {
+    return this.executionsService.rerun(id, {
+      triggeredBy: user?.email ?? user?.name ?? 'operador',
+      authType: user?.authType,
+    });
+  }
+
   @Post(':id/cancel')
   @Roles(UserRole.ADMIN, UserRole.OPERATOR)
   @ApiOperation({ summary: 'Solicita cancelamento de uma execução em andamento ou na fila' })
@@ -132,7 +145,7 @@ export class ExecutionsController {
   updateResolution(
     @Param('id') id: string,
     @Body() dto: UpdateExecutionResolutionDto,
-    @CurrentUser() user?: User,
+    @CurrentUser() user?: AuthenticatedPrincipal,
   ) {
     return this.executionsService.updateResolution(
       id,
