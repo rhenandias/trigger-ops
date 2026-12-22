@@ -17,6 +17,9 @@ import {
   TriggerType,
 } from '../database/entities';
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function getValueByPath(obj: unknown, dotPath: string): unknown {
   if (!obj || typeof obj !== 'object') return undefined;
   const parts = dotPath.split('.').filter(Boolean);
@@ -137,14 +140,21 @@ export class WebhooksService {
     rawBody?: Buffer;
     sourceIp?: string;
   }) {
-    const slug = params.webhookSlug.trim().toLowerCase();
+    const identifier = params.webhookSlug.trim().toLowerCase();
+    const where = UUID_REGEX.test(identifier)
+      ? [
+          { id: identifier, webhookEnabled: true, isEnabled: true },
+          { webhookSlug: identifier, webhookEnabled: true, isEnabled: true },
+        ]
+      : { webhookSlug: identifier, webhookEnabled: true, isEnabled: true };
+
     const automation = await this.automationsRepo.findOne({
-      where: { webhookSlug: slug, webhookEnabled: true, isEnabled: true },
+      where,
       relations: ['aiProvider'],
     });
 
     if (!automation) {
-      throw new NotFoundException(`Webhook "${slug}" não encontrado ou desativado.`);
+      throw new NotFoundException(`Webhook "${identifier}" não encontrado ou desativado.`);
     }
 
     if (automation.webhookSecretEncrypted) {
@@ -184,7 +194,7 @@ export class WebhooksService {
       });
       const savedSkipped = await this.executionsRepo.save(skipped);
       this.logger.log(
-        `Webhook "${slug}" ignorado por filtro (execução ${savedSkipped.id}): ${filterCheck.reason}`,
+        `Webhook "${identifier}" ignorado por filtro (execução ${savedSkipped.id}): ${filterCheck.reason}`,
       );
       return {
         accepted: false,
@@ -216,7 +226,7 @@ export class WebhooksService {
       },
     );
 
-    this.logger.log(`Webhook "${slug}" enfileirado (execução ${saved.id}).`);
+    this.logger.log(`Webhook "${identifier}" enfileirado (execução ${saved.id}).`);
 
     return {
       accepted: true,

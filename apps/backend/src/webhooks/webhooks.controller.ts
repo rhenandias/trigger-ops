@@ -9,7 +9,7 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Public } from '../auth/public.decorator';
 import { WebhooksService } from './webhooks.service';
@@ -22,8 +22,12 @@ export class WebhooksController {
   @Public()
   @Post(':webhookSlug')
   @HttpCode(HttpStatus.ACCEPTED)
+  @ApiParam({
+    name: 'webhookSlug',
+    description: 'UUID da automação ou slug configurado no webhook de entrada',
+  })
   @ApiOperation({
-    summary: 'Receptor público de webhooks externos (Uptime Kuma, GitHub Actions, etc.)',
+    summary: 'Receptor público de webhooks externos por UUID ou slug (Uptime Kuma, GitHub Actions, etc.)',
   })
   receive(
     @Param('webhookSlug') webhookSlug: string,

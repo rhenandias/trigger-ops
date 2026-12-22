@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -34,6 +35,14 @@ export class AutomationRepositoryBindingDto {
 }
 
 export class CreateAutomationDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'UUID v4 pré-gerado da automação (opcional; gerado automaticamente se omitido)',
+  })
+  @IsOptional()
+  @IsUUID('4')
+  id?: string;
+
   @ApiProperty({ example: 'ssh-health-scan' })
   @IsString()
   @MinLength(2)
@@ -174,9 +183,13 @@ export class CreateAutomationDto {
   webhookEnabled?: boolean;
 
   @ApiPropertyOptional({ example: 'uptime-kuma-api-down' })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined && value !== '')
   @IsString()
+  @MinLength(2, { message: 'O slug do webhook deve ter pelo menos 2 caracteres.' })
   @MaxLength(120)
+  @Matches(/^[a-z0-9-]+$/, {
+    message: 'O slug do webhook deve conter apenas letras minúsculas, números e hífens.',
+  })
   webhookSlug?: string | null;
 
   @ApiPropertyOptional({ description: 'Secret de autenticação do webhook (criptografado no banco)' })
@@ -359,9 +372,13 @@ export class UpdateAutomationDto {
   webhookEnabled?: boolean;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined && value !== '')
   @IsString()
+  @MinLength(2, { message: 'O slug do webhook deve ter pelo menos 2 caracteres.' })
   @MaxLength(120)
+  @Matches(/^[a-z0-9-]+$/, {
+    message: 'O slug do webhook deve conter apenas letras minúsculas, números e hífens.',
+  })
   webhookSlug?: string | null;
 
   @ApiPropertyOptional({ description: 'Preencha para definir ou rotacionar o secret do webhook' })
