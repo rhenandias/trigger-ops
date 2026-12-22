@@ -159,7 +159,7 @@ const DEFAULT_CATEGORIES = [
   "Geral",
 ];
 
-type RequiredFieldKey = "name" | "slug" | "aiProviderId";
+type RequiredFieldKey = "name" | "slug" | "aiProviderId" | "webhookSlug";
 
 function slugify(text: string): string {
   return text
@@ -169,6 +169,50 @@ function slugify(text: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 120);
+}
+
+function generateUuidV4(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const field = Object.assign(document.createElement("textarea"), {
+      value: text,
+    });
+    field.setAttribute("readonly", "");
+    field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+    document.body.append(field);
+    field.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+      previousFocus?.focus({ preventScroll: true });
+    }
+  }
 }
 
 export function AutomationsPage() {
@@ -243,7 +287,9 @@ export function AutomationsPage() {
   const [cronExpression, setCronExpression] = useState("0 8 * * 1-5");
   const [cronTimezone, setCronTimezone] = useState("America/Sao_Paulo");
   const [webhookEnabled, setWebhookEnabled] = useState(false);
+  const [draftId, setDraftId] = useState<string>(() => generateUuidV4());
   const [webhookSlug, setWebhookSlug] = useState("");
+  const [webhookUrlUseSlug, setWebhookUrlUseSlug] = useState(false);
   const [webhookSecret, setWebhookSecret] = useState("");
   const [webhookFilterPath, setWebhookFilterPath] = useState("");
   const [webhookFilterEquals, setWebhookFilterEquals] = useState("");
@@ -260,6 +306,9 @@ export function AutomationsPage() {
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const slugInputRef = useRef<HTMLInputElement | null>(null);
+  const webhookSlugInputRef = useRef<HTMLInputElement | null>(null);
+  const webhookUrlCopyTimerRef = useRef<number | null>(null);
+  const webhookSecretCopyTimerRef = useRef<number | null>(null);
   const providerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -621,6 +670,7 @@ export function AutomationsPage() {
 
   const syncFormWithCard = (card: AutomationItem) => {
     setEditing(card);
+    setDraftId(card.id);
     setSlug(card.slug);
     setSlugTouched(true);
     setName(card.name);
@@ -673,6 +723,7 @@ export function AutomationsPage() {
 
   const openCreate = () => {
     setEditing(null);
+    setDraftId(generateUuidV4());
     setEditorTab("general");
     setSlug("");
     setSlugTouched(false);
@@ -705,6 +756,7 @@ export function AutomationsPage() {
     setCronTimezone("America/Sao_Paulo");
     setWebhookEnabled(false);
     setWebhookSlug("");
+    setWebhookUrlUseSlug(false);
     setWebhookSecret("");
     setWebhookFilterPath("");
     setWebhookFilterEquals("");
@@ -715,6 +767,7 @@ export function AutomationsPage() {
 
   const openEdit = (card: AutomationItem) => {
     syncFormWithCard(card);
+    setWebhookUrlUseSlug(false);
     setEditorTab("general");
     setCredSearch("");
     setCredTypeFilter("ALL");
@@ -808,6 +861,23 @@ export function AutomationsPage() {
       nextErrors.aiProviderId = "Selecione um provedor de IA.";
     }
 
+    const rawWebhookSlug = webhookSlug.trim().toLowerCase();
+    const effectiveWebhookSlug = webhookEnabled
+      ? rawWebhookSlug || trimmedSlug
+      : rawWebhookSlug.length >= 2 && /^[a-z0-9-]+$/.test(rawWebhookSlug)
+        ? rawWebhookSlug
+        : (editing?.webhookSlug ?? null);
+
+    if (webhookEnabled && effectiveWebhookSlug) {
+      if (effectiveWebhookSlug.length < 2) {
+        nextErrors.webhookSlug =
+          "O slug do webhook deve ter pelo menos 2 caracteres.";
+      } else if (!/^[a-z0-9-]+$/.test(effectiveWebhookSlug)) {
+        nextErrors.webhookSlug =
+          "O slug do webhook deve conter apenas letras minúsculas, números e hífens.";
+      }
+    }
+
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
 
@@ -825,15 +895,16 @@ export function AutomationsPage() {
         requestAnimationFrame(() => {
           providerTriggerRef.current?.focus();
         });
+      } else if (nextErrors.webhookSlug) {
+        setEditorTab("triggers");
+        requestAnimationFrame(() => {
+          webhookSlugInputRef.current?.focus();
+        });
       }
       return;
     }
 
     setFieldErrors({});
-
-    const effectiveWebhookSlug = webhookEnabled
-      ? (webhookSlug.trim() || trimmedSlug).toLowerCase()
-      : webhookSlug.trim().toLowerCase() || null;
 
     const webhookFilterExpr =
       webhookFilterPath.trim() && webhookFilterEquals.trim() !== ""
@@ -891,7 +962,7 @@ export function AutomationsPage() {
         syncFormWithCard(updated);
         toastSuccess("Automação atualizada com sucesso.");
       } else {
-        await api.createAutomation(payload);
+        await api.createAutomation({ id: draftId, ...payload });
         setEditorOpen(false);
         await loadAll();
         toastSuccess("Automação criada com sucesso.");
@@ -2550,40 +2621,124 @@ export function AutomationsPage() {
                           Slug do Webhook
                         </Label>
                         <Input
+                          ref={webhookSlugInputRef}
                           id="webhook-slug"
+                          name="webhookSlug"
                           value={webhookSlug}
-                          onChange={(e) => setWebhookSlug(e.target.value)}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setWebhookSlug(nextVal);
+                            const candidate = (nextVal.trim() || slug.trim()).toLowerCase();
+                            if (
+                              candidate.length >= 2 &&
+                              /^[a-z0-9-]+$/.test(candidate)
+                            ) {
+                              clearFieldErrors("webhookSlug");
+                            }
+                          }}
                           placeholder={slug || "ex-uptime-kuma-api"}
                           disabled={!canEdit}
+                          aria-invalid={Boolean(fieldErrors.webhookSlug)}
+                          aria-describedby={
+                            fieldErrors.webhookSlug
+                              ? "webhook-slug-error webhook-slug-help"
+                              : "webhook-slug-help"
+                          }
                           className="bg-background font-mono text-xs"
                         />
+                        {fieldErrors.webhookSlug && (
+                          <p
+                            id="webhook-slug-error"
+                            className="text-xs text-destructive"
+                          >
+                            {fieldErrors.webhookSlug}
+                          </p>
+                        )}
+                        <p
+                          id="webhook-slug-help"
+                          className="text-[11px] text-muted-foreground"
+                        >
+                          Caso altere este slug, atualize também a URL cadastrada no serviço de origem se estiver utilizando o endereço por slug.
+                        </p>
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs">URL pronta para configurar na origem</Label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <Label htmlFor="webhook-ready-url" className="text-xs">
+                            URL pronta para configurar na origem
+                          </Label>
+                          <div className="flex items-center gap-2">
+                            <Label
+                              htmlFor="webhook-url-use-slug"
+                              className="cursor-pointer text-xs font-normal text-muted-foreground"
+                            >
+                              Exibir com slug
+                            </Label>
+                            <Switch
+                              id="webhook-url-use-slug"
+                              checked={webhookUrlUseSlug}
+                              onCheckedChange={setWebhookUrlUseSlug}
+                            />
+                          </div>
+                        </div>
                         <div className="flex items-center gap-2">
                           <Input
+                            id="webhook-ready-url"
+                            name="webhookReadyUrl"
                             readOnly
-                            value={`${window.location.origin}/api/webhooks/${(webhookSlug || slug || "slug").trim().toLowerCase()}`}
+                            value={`${window.location.origin}/api/webhooks/${
+                              webhookUrlUseSlug
+                                ? (webhookSlug || slug || "slug")
+                                    .trim()
+                                    .toLowerCase()
+                                : editing?.id || draftId
+                            }`}
                             className="bg-background font-mono text-xs text-muted-foreground"
                           />
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
+                            aria-label="Copiar URL do webhook"
                             onClick={async () => {
-                              const url = `${window.location.origin}/api/webhooks/${(webhookSlug || slug || "slug").trim().toLowerCase()}`;
-                              await navigator.clipboard.writeText(url);
+                              const activeIdentifier = webhookUrlUseSlug
+                                ? (webhookSlug || slug || "slug")
+                                    .trim()
+                                    .toLowerCase()
+                                : editing?.id || draftId;
+                              const url = `${window.location.origin}/api/webhooks/${activeIdentifier}`;
+                              const ok = await copyTextToClipboard(url);
+                              if (!ok) {
+                                toastError("Não foi possível copiar a URL.");
+                                return;
+                              }
+                              if (webhookUrlCopyTimerRef.current) {
+                                window.clearTimeout(
+                                  webhookUrlCopyTimerRef.current,
+                                );
+                              }
                               setWebhookUrlCopied(true);
-                              setTimeout(() => setWebhookUrlCopied(false), 1800);
+                              webhookUrlCopyTimerRef.current = window.setTimeout(
+                                () => setWebhookUrlCopied(false),
+                                1800,
+                              );
                             }}
                           >
                             {webhookUrlCopied ? (
-                              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <Check
+                                aria-hidden="true"
+                                className="size-3.5 text-emerald-600 dark:text-emerald-400"
+                              />
                             ) : (
-                              <Copy className="size-3.5" />
+                              <Copy aria-hidden="true" className="size-3.5" />
                             )}
                           </Button>
+                          <span role="status" className="sr-only">
+                            {webhookUrlCopied ? "URL copiada" : ""}
+                          </span>
                         </div>
                       </div>
 
@@ -2626,16 +2781,36 @@ export function AutomationsPage() {
                               type="button"
                               variant="outline"
                               size="sm"
+                              aria-label="Copiar segredo do webhook"
                               onClick={async () => {
-                                await navigator.clipboard.writeText(webhookSecret);
+                                const ok =
+                                  await copyTextToClipboard(webhookSecret);
+                                if (!ok) {
+                                  toastError(
+                                    "Não foi possível copiar o segredo.",
+                                  );
+                                  return;
+                                }
+                                if (webhookSecretCopyTimerRef.current) {
+                                  window.clearTimeout(
+                                    webhookSecretCopyTimerRef.current,
+                                  );
+                                }
                                 setWebhookSecretCopied(true);
-                                setTimeout(() => setWebhookSecretCopied(false), 1800);
+                                webhookSecretCopyTimerRef.current =
+                                  window.setTimeout(
+                                    () => setWebhookSecretCopied(false),
+                                    1800,
+                                  );
                               }}
                             >
                               {webhookSecretCopied ? (
-                                <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                <Check
+                                  aria-hidden="true"
+                                  className="size-3.5 text-emerald-600 dark:text-emerald-400"
+                                />
                               ) : (
-                                <Copy className="size-3.5" />
+                                <Copy aria-hidden="true" className="size-3.5" />
                               )}
                             </Button>
                           )}

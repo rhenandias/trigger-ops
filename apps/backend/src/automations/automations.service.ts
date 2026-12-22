@@ -266,7 +266,40 @@ export class AutomationsService {
     return provider;
   }
 
+  private async assertWebhookSlugAvailable(
+    webhookSlug: string,
+    excludeAutomationId?: string,
+  ): Promise<void> {
+    const existingHook = await this.automationsRepo.findOne({ where: { webhookSlug } });
+    if (existingHook && existingHook.id !== excludeAutomationId) {
+      throw new ConflictException(`Já existe uma automação com o webhook slug "${webhookSlug}".`);
+    }
+
+    if (UUID_REGEX.test(webhookSlug)) {
+      const existingById = await this.automationsRepo.findOne({
+        where: { id: webhookSlug },
+        withDeleted: true,
+      });
+      if (existingById && existingById.id !== excludeAutomationId) {
+        throw new ConflictException(
+          `O slug do webhook "${webhookSlug}" conflita com o UUID de outra automação.`,
+        );
+      }
+    }
+  }
+
   async create(dto: CreateAutomationDto) {
+    const providedId = dto.id?.trim().toLowerCase();
+    if (providedId) {
+      const existingById = await this.automationsRepo.findOne({
+        where: { id: providedId },
+        withDeleted: true,
+      });
+      if (existingById) {
+        throw new ConflictException(`Já existe uma automação com o ID "${providedId}".`);
+      }
+    }
+
     const slug = dto.slug.trim().toLowerCase();
     const existing = await this.automationsRepo.findOne({ where: { slug } });
     if (existing) {
@@ -275,10 +308,7 @@ export class AutomationsService {
 
     const webhookSlug = dto.webhookSlug?.trim().toLowerCase() || null;
     if (webhookSlug) {
-      const existingHook = await this.automationsRepo.findOne({ where: { webhookSlug } });
-      if (existingHook) {
-        throw new ConflictException(`Já existe uma automação com o webhook slug "${webhookSlug}".`);
-      }
+      await this.assertWebhookSlugAvailable(webhookSlug, providedId);
     }
 
     const executionMode = dto.executionMode ?? ExecutionMode.AI_PROMPT;
@@ -288,6 +318,7 @@ export class AutomationsService {
     );
 
     const item = this.automationsRepo.create({
+      ...(providedId ? { id: providedId } : {}),
       slug,
       name: dto.name.trim(),
       category: dto.category?.trim() || 'Geral',
@@ -387,14 +418,7 @@ export class AutomationsService {
     if (dto.webhookSlug !== undefined) {
       const nextHookSlug = dto.webhookSlug?.trim().toLowerCase() || null;
       if (nextHookSlug && nextHookSlug !== item.webhookSlug) {
-        const existingHook = await this.automationsRepo.findOne({
-          where: { webhookSlug: nextHookSlug },
-        });
-        if (existingHook && existingHook.id !== item.id) {
-          throw new ConflictException(
-            `Já existe uma automação com o webhook slug "${nextHookSlug}".`,
-          );
-        }
+        await this.assertWebhookSlugAvailable(nextHookSlug, item.id);
       }
       item.webhookSlug = nextHookSlug;
     }
