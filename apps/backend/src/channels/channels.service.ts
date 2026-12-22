@@ -7,6 +7,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { CryptoService } from '../crypto/crypto.service';
 import {
   ChannelDispatchCondition,
@@ -16,6 +20,7 @@ import {
   ExecutionDelivery,
   ExecutionStatus,
   NotificationChannel,
+  NotificationChannelType,
   TriggerType,
 } from '../database/entities';
 
@@ -69,11 +74,58 @@ export class ChannelsService {
     };
   }
 
-  async list() {
-    const items = await this.channelsRepo.find({
-      order: { createdAt: 'DESC' },
+  async list(filters?: {
+    type?: NotificationChannelType;
+    status?: string;
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
     });
-    return items.map((c) => this.sanitize(c));
+
+    const qb = this.channelsRepo
+      .createQueryBuilder('ch')
+      .orderBy('ch.createdAt', 'DESC');
+
+    if (
+      filters?.type &&
+      Object.values(NotificationChannelType).includes(filters.type)
+    ) {
+      qb.andWhere('ch.type = :type', { type: filters.type });
+    }
+    if (filters?.status === 'ENABLED') {
+      qb.andWhere('ch.isEnabled = true');
+    } else if (filters?.status === 'DISABLED') {
+      qb.andWhere('ch.isEnabled = false');
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        `(LOWER(ch.name) LIKE :q OR LOWER(ch.slug) LIKE :q OR LOWER(CAST(ch.type AS text)) LIKE :q)`,
+        { q },
+      );
+    }
+
+    let effectivePage = page;
+    let [items, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (items.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      items = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    return buildPaginatedResult(
+      items.map((c) => this.sanitize(c)),
+      total,
+      effectivePage,
+      perPage,
+    );
   }
 
   async findOne(id: string) {

@@ -24,6 +24,10 @@ import {
 } from "lucide-react";
 import { AttachmentsUploader } from "@/components/attachments-uploader";
 import { CategoryCombobox } from "@/components/category-combobox";
+import {
+  FALLBACK_WEBHOOK_FILTER_PRESETS,
+  WebhookFilterPresetCombobox,
+} from "@/components/webhook-filter-preset-combobox";
 import { CronScheduleBuilder } from "@/components/cron-schedule-builder";
 import { BashScriptEditor } from "@/components/bash-script-editor";
 import { BulkDeleteActionsMenu } from "@/components/bulk-actions-menu";
@@ -31,8 +35,9 @@ import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from "@/components/data-list-toolbar";
-import { matchesSearchQuery } from "@/lib/list-filters";
+import { hasActiveFilters } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
+import { TablePaginationBar } from "@/components/table-pagination-bar";
 import {
   PromptContextPanel,
   PromptContextToggleButton,
@@ -112,6 +117,7 @@ import {
   type NotificationChannelItem,
   type RepositoryAccessMode,
   type RepositoryPermission,
+  type WebhookFilterPresetItem,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -171,17 +177,27 @@ export function AutomationsPage() {
   const canEdit = user?.role === "ADMIN" || user?.role === "OPERATOR";
 
   const [cards, setCards] = useState<AutomationItem[]>([]);
+  const [totalCards, setTotalCards] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [serverCategories, setServerCategories] = useState<string[]>([]);
   const [viewMode, setViewMode] = useViewMode("automations", "table");
   const [providers, setProviders] = useState<AiProviderItem[]>([]);
   const [credentials, setCredentials] = useState<CredentialItem[]>([]);
   const [channels, setChannels] = useState<NotificationChannelItem[]>([]);
   const [codeRepos, setCodeRepos] = useState<CodeRepositoryItem[]>([]);
+  const [webhookFilterPresets, setWebhookFilterPresets] = useState<
+    WebhookFilterPresetItem[]
+  >(FALLBACK_WEBHOOK_FILTER_PRESETS);
   const [loading, setLoading] = useState(true);
   const {
     search: listSearch,
     setSearch: setListSearch,
     filterValues: listFilters,
     setFilterValues: setListFilters,
+    page,
+    setPage,
+    perPage,
+    setPerPage,
     buildDetailNavState,
   } = usePersistedListFilters("automations");
 
@@ -231,6 +247,8 @@ export function AutomationsPage() {
   const [webhookSecret, setWebhookSecret] = useState("");
   const [webhookFilterPath, setWebhookFilterPath] = useState("");
   const [webhookFilterEquals, setWebhookFilterEquals] = useState("");
+  const [webhookAutoResolveSkipped, setWebhookAutoResolveSkipped] =
+    useState(false);
   const [webhookUrlCopied, setWebhookUrlCopied] = useState(false);
   const [webhookSecretCopied, setWebhookSecretCopied] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -259,26 +277,57 @@ export function AutomationsPage() {
   const [previewIsCustom, setPreviewIsCustom] = useState(false);
   const [previewCopied, setPreviewCopied] = useState(false);
 
-  const loadAll = async () => {
-    setLoading(true);
+  const loadResources = async () => {
     try {
-      const [cardList, providerList, credList, channelList, reposRes] =
+      const [providerRes, credRes, channelRes, reposRes, presetList] =
         await Promise.all([
-          api.listAutomations(),
-          api.listAiProviders(),
-          api.listCredentials(),
-          api.listChannels(),
-          api.listRepositories().catch(() => ({
-            items: [],
+          api.listAiProviders({ perPage: 500 }),
+          api.listCredentials({ perPage: 500 }),
+          api.listChannels({ perPage: 500 }),
+          api.listRepositories({ perPage: 500 }).catch(() => ({
+            items: [] as CodeRepositoryItem[],
+            total: 0,
+            page: 1,
+            perPage: 500,
+            totalPages: 1,
             summary: { totalCount: 0, readyCount: 0, totalDiskBytes: 0, baseDir: "/data/repos" },
           })),
+          api
+            .listWebhookFilterPresets()
+            .catch(() => FALLBACK_WEBHOOK_FILTER_PRESETS),
         ]);
-      setCards(cardList);
-      setProviders(providerList);
-      setCredentials(credList);
-      setChannels(channelList);
+      setProviders(providerRes.items);
+      setCredentials(credRes.items);
+      setChannels(channelRes.items);
       setCodeRepos(reposRes.items);
-      return cardList;
+      setWebhookFilterPresets(presetList);
+    } catch {
+      // silencioso para recursos auxiliares
+    }
+  };
+
+  const loadAutomations = async () => {
+    setLoading(true);
+    try {
+      const cardRes = await api.listAutomations({
+        category: listFilters.category || undefined,
+        executionMode: listFilters.executionMode || undefined,
+        status: listFilters.status || undefined,
+        trigger: listFilters.trigger || undefined,
+        search: listSearch.trim() || undefined,
+        page,
+        perPage,
+      });
+      setCards(cardRes.items);
+      setTotalCards(cardRes.total);
+      setTotalPages(cardRes.totalPages);
+      if (cardRes.categories) {
+        setServerCategories(cardRes.categories);
+      }
+      if (cardRes.page !== page) {
+        setPage(cardRes.page);
+      }
+      return cardRes.items;
     } catch (err) {
       toastError(
         err instanceof Error ? err.message : "Erro ao carregar automações.",
@@ -289,12 +338,29 @@ export function AutomationsPage() {
     }
   };
 
+  const loadAll = async () => {
+    const [cardList] = await Promise.all([loadAutomations(), loadResources()]);
+    return cardList;
+  };
+
   useEffect(() => {
-    loadAll();
+    void loadResources();
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadAutomations();
+    }, 150);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listSearch, listFilters, page, perPage]);
 
   const listCategoryOptions = useMemo(() => {
     const map = new Map<string, string>();
+    for (const cat of serverCategories) {
+      const trimmed = cat.trim();
+      if (trimmed) map.set(trimmed.toLowerCase(), trimmed);
+    }
     for (const card of cards) {
       const trimmed = card.category?.trim();
       if (trimmed) map.set(trimmed.toLowerCase(), trimmed);
@@ -307,7 +373,7 @@ export function AutomationsPage() {
     return Array.from(map.values())
       .sort((a, b) => a.localeCompare(b, "pt-BR"))
       .map((cat) => ({ value: cat, label: cat }));
-  }, [cards]);
+  }, [cards, serverCategories]);
 
   const listFilterDefinitions = useMemo<FilterFieldDefinition[]>(() => {
     const modeOptions = [
@@ -355,43 +421,10 @@ export function AutomationsPage() {
     ];
   }, [cards, listCategoryOptions]);
 
-  const filteredCards = useMemo(() => {
-    return cards.filter((card) => {
-      if (
-        !matchesSearchQuery(
-          listSearch,
-          card.name,
-          card.slug,
-          card.category,
-          card.description,
-          card.aiProvider?.name,
-          card.aiModel,
-        )
-      ) {
-        return false;
-      }
-      if (listFilters.category && card.category !== listFilters.category) {
-        return false;
-      }
-      if (
-        listFilters.executionMode &&
-        card.executionMode !== listFilters.executionMode
-      ) {
-        return false;
-      }
-      if (listFilters.status === "ENABLED" && !card.isEnabled) return false;
-      if (listFilters.status === "DISABLED" && card.isEnabled) return false;
-      if (listFilters.trigger === "CRON" && !card.cronEnabled) return false;
-      if (listFilters.trigger === "WEBHOOK" && !card.webhookEnabled) return false;
-      if (
-        listFilters.trigger === "MANUAL_ONLY" &&
-        (card.cronEnabled || card.webhookEnabled)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [cards, listSearch, listFilters]);
+  const filteredCards = cards;
+  const isFilteringAutomations = Boolean(
+    listSearch.trim() || hasActiveFilters(listFilters),
+  );
 
   const visibleCardIds = useMemo(
     () => filteredCards.map((card) => card.id),
@@ -416,6 +449,10 @@ export function AutomationsPage() {
     for (const cat of DEFAULT_CATEGORIES) {
       map.set(cat.toLowerCase(), cat);
     }
+    for (const cat of serverCategories) {
+      const trimmed = cat.trim();
+      if (trimmed) map.set(trimmed.toLowerCase(), trimmed);
+    }
     for (const card of cards) {
       const trimmed = card.category?.trim();
       if (trimmed) map.set(trimmed.toLowerCase(), trimmed);
@@ -424,7 +461,7 @@ export function AutomationsPage() {
       map.set(category.trim().toLowerCase(), category.trim());
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [cards, category]);
+  }, [cards, category, serverCategories]);
 
   const cliProviders = useMemo(
     () => providers.filter((p) => !isApiDriver(p.driver, p.connectionType)),
@@ -631,6 +668,7 @@ export function AutomationsPage() {
         ? String(card.webhookFilterExpr.equals)
         : "",
     );
+    setWebhookAutoResolveSkipped(Boolean(card.webhookAutoResolveSkipped));
   };
 
   const openCreate = () => {
@@ -670,6 +708,7 @@ export function AutomationsPage() {
     setWebhookSecret("");
     setWebhookFilterPath("");
     setWebhookFilterEquals("");
+    setWebhookAutoResolveSkipped(false);
     setFieldErrors({});
     setEditorOpen(true);
   };
@@ -841,6 +880,7 @@ export function AutomationsPage() {
       webhookSlug: effectiveWebhookSlug,
       ...(webhookSecret.trim() ? { webhookSecret: webhookSecret.trim() } : {}),
       webhookFilterExpr,
+      webhookAutoResolveSkipped,
     };
 
     setSaving(true);
@@ -1059,9 +1099,7 @@ export function AutomationsPage() {
         </div>
       </div>
 
-      {loading ? (
-        <LoadingState />
-      ) : cards.length === 0 ? (
+      {!loading && totalCards === 0 && !isFilteringAutomations ? (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Nenhuma Automação cadastrada</CardTitle>
@@ -1112,11 +1150,7 @@ export function AutomationsPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">
-                  Automações cadastradas (
-                  {filteredCards.length === cards.length
-                    ? cards.length
-                    : `${filteredCards.length} de ${cards.length}`}
-                  )
+                  Automações cadastradas ({totalCards.toLocaleString("pt-BR")})
                 </CardTitle>
                 <CardDescription>
                   Clique em uma automação para visualizar ou editar detalhes, ou acione
@@ -1132,7 +1166,7 @@ export function AutomationsPage() {
                           checked={allVisibleSelected}
                           indeterminate={someVisibleSelected}
                           onCheckedChange={() => toggleAllVisible()}
-                          disabled={filteredCards.length === 0}
+                          disabled={loading || filteredCards.length === 0}
                           aria-label="Selecionar todas as automações listadas"
                         />
                       </TableHead>
@@ -1145,7 +1179,13 @@ export function AutomationsPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredCards.length === 0 ? (
+                    {loading ? (
+                      <TableRow>
+                        <TableCell colSpan={7}>
+                          <LoadingState compact />
+                        </TableCell>
+                      </TableRow>
+                    ) : filteredCards.length === 0 ? (
                       <TableRow>
                         <TableCell
                           colSpan={7}
@@ -1281,8 +1321,20 @@ export function AutomationsPage() {
               )}
               </TableBody>
             </Table>
+
+            <TablePaginationBar
+              total={totalCards}
+              page={page}
+              perPage={perPage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
+      ) : loading ? (
+        <LoadingState />
       ) : filteredCards.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
@@ -1445,6 +1497,18 @@ export function AutomationsPage() {
             </Card>
           ))}
         </div>
+      )}
+
+      {viewMode !== "table" && filteredCards.length > 0 && (
+        <TablePaginationBar
+          total={totalCards}
+          page={page}
+          perPage={perPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPerPageChange={setPerPage}
+          disabled={loading}
+        />
       )}
         </>
       )}
@@ -2581,60 +2645,73 @@ export function AutomationsPage() {
                         </p>
                       </div>
 
-                      <div className="space-y-2 border-t pt-3">
+                      <div className="space-y-3 border-t pt-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <Label className="text-xs">
+                          <span className="text-xs font-medium leading-none">
                             Filtro determinístico de eventos (opcional — 0 tokens se ignorado)
-                          </Label>
+                          </span>
                           {canEdit && (
-                            <div className="flex flex-wrap gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setWebhookFilterPath("heartbeat.status");
-                                  setWebhookFilterEquals("0");
-                                }}
-                                className="rounded border bg-background px-2 py-0.5 text-[11px] hover:bg-accent"
-                              >
-                                Uptime Kuma (DOWN)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setWebhookFilterPath("workflow_run.conclusion");
-                                  setWebhookFilterEquals("failure");
-                                }}
-                                className="rounded border bg-background px-2 py-0.5 text-[11px] hover:bg-accent"
-                              >
-                                GitHub Actions (Falha)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setWebhookFilterPath("");
-                                  setWebhookFilterEquals("");
-                                }}
-                                className="rounded border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent"
-                              >
-                                Limpar
-                              </button>
-                            </div>
+                            <WebhookFilterPresetCombobox
+                              presets={webhookFilterPresets}
+                              onPresetsChange={setWebhookFilterPresets}
+                              currentPath={webhookFilterPath}
+                              currentEquals={webhookFilterEquals}
+                              onApply={(nextPath, nextEquals) => {
+                                setWebhookFilterPath(nextPath);
+                                setWebhookFilterEquals(nextEquals);
+                              }}
+                              disabled={!canEdit}
+                            />
                           )}
                         </div>
                         <div className="grid gap-2 sm:grid-cols-2">
                           <Input
+                            id="webhook-filter-path"
                             placeholder="Caminho JSON (ex: heartbeat.status)"
                             value={webhookFilterPath}
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
                             onChange={(e) => setWebhookFilterPath(e.target.value)}
                             disabled={!canEdit}
+                            aria-label="Caminho JSON do filtro determinístico"
                             className="bg-background font-mono text-xs"
                           />
                           <Input
+                            id="webhook-filter-equals"
                             placeholder="Valor esperado (ex: 0)"
                             value={webhookFilterEquals}
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
                             onChange={(e) => setWebhookFilterEquals(e.target.value)}
                             disabled={!canEdit}
+                            aria-label="Valor esperado do filtro determinístico"
                             className="bg-background font-mono text-xs"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-4 rounded-md border bg-background px-3 py-2.5">
+                          <div className="space-y-0.5">
+                            <Label
+                              htmlFor="webhook-auto-resolve-skipped"
+                              className={cn(
+                                "text-xs font-medium leading-none",
+                                canEdit ? "cursor-pointer" : "cursor-not-allowed",
+                              )}
+                            >
+                              Marcar como resolvida caso o fluxo seja ignorado
+                            </Label>
+                            <p className="text-[11px] text-muted-foreground">
+                              Marca automaticamente execuções ignoradas pelo filtro determinístico como resolvidas na coluna de resolução.
+                            </p>
+                          </div>
+                          <Switch
+                            id="webhook-auto-resolve-skipped"
+                            checked={webhookAutoResolveSkipped}
+                            onCheckedChange={setWebhookAutoResolveSkipped}
+                            disabled={!canEdit}
+                            aria-label="Marcar como resolvida caso o fluxo seja ignorado"
                           />
                         </div>
                       </div>

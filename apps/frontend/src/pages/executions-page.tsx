@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/table'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { useAuth } from '@/contexts/auth-context'
 import {
   useListStateStore,
@@ -110,7 +111,7 @@ export function renderStatusBadge(status: ExecutionStatus) {
   }
 }
 
-const DEFAULT_EXECUTION_STATUSES: ExecutionStatus[] = ['SUCCESS', 'ALERT', 'FAILED']
+export const DEFAULT_EXECUTION_STATUSES: ExecutionStatus[] = ['SUCCESS', 'ALERT', 'FAILED']
 const DEFAULT_EXECUTION_FILTERS: Record<string, string> = {
   status: serializeMultiFilterValue(DEFAULT_EXECUTION_STATUSES),
 }
@@ -121,6 +122,8 @@ export function ExecutionsPage() {
   const listStore = useListStateStore()
   const canEdit = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
   const [items, setItems] = useState<ExecutionSummary[]>([])
+  const [totalItems, setTotalItems] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
   const [automations, setAutomations] = useState<AutomationItem[]>([])
   const [viewMode, setViewMode] = useViewMode('executions', 'table')
   const [loading, setLoading] = useState(true)
@@ -129,6 +132,10 @@ export function ExecutionsPage() {
     setSearch,
     filterValues,
     setFilterValues,
+    page,
+    setPage,
+    perPage,
+    setPerPage,
     buildDetailNavState,
   } = usePersistedListFilters('executions', DEFAULT_EXECUTION_FILTERS)
 
@@ -226,7 +233,7 @@ export function ExecutionsPage() {
             ? 'false'
             : undefined
       const selectedStatuses = parseMultiFilterValue(filterValues.status) as ExecutionStatus[]
-      const [execList, autoList] = await Promise.all([
+      const [execRes, autoList] = await Promise.all([
         api.listExecutions({
           automationId: filterValues.automationId || undefined,
           status: selectedStatuses.length > 0 ? selectedStatuses : undefined,
@@ -234,12 +241,22 @@ export function ExecutionsPage() {
           hasArtifacts: hasArtifactsParam,
           isResolved: isResolvedParam,
           search: search.trim() || undefined,
+          page,
+          perPage,
         }),
         automations.length === 0
-          ? api.listAutomations().catch(() => [])
+          ? api
+              .listAutomations({ perPage: 500 })
+              .then((res) => res.items)
+              .catch(() => [])
           : Promise.resolve(automations),
       ])
-      setItems(execList)
+      setItems(execRes.items)
+      setTotalItems(execRes.total)
+      setTotalPages(execRes.totalPages)
+      if (execRes.page !== page) {
+        setPage(execRes.page)
+      }
       if (automations.length === 0) setAutomations(autoList)
     } finally {
       setLoading(false)
@@ -278,7 +295,7 @@ export function ExecutionsPage() {
       void load()
     }, 150)
     return () => clearTimeout(timer)
-  }, [filterValues, search])
+  }, [filterValues, search, page, perPage])
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
   const totalCols = canEdit ? 10 : 9
@@ -477,6 +494,16 @@ export function ExecutionsPage() {
                 )}
               </TableBody>
             </Table>
+
+            <TablePaginationBar
+              total={totalItems}
+              page={page}
+              perPage={perPage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
       ) : loading ? (
@@ -602,6 +629,18 @@ export function ExecutionsPage() {
             )
           })}
         </div>
+      )}
+
+      {viewMode !== 'table' && items.length > 0 && (
+        <TablePaginationBar
+          total={totalItems}
+          page={page}
+          perPage={perPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPerPageChange={setPerPage}
+          disabled={loading}
+        />
       )}
     </div>
   )

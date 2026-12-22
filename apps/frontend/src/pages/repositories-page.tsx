@@ -27,8 +27,9 @@ import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
-import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
+import { hasActiveFilters } from '@/lib/list-filters'
 import { LoadingState } from '@/components/loading-state'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
@@ -184,8 +185,13 @@ export function RepositoriesPage() {
 
   const [loading, setLoading] = useState(true)
   const [providerTypes, setProviderTypes] = useState<GitProviderTypeMeta[]>([])
+  const [allProvidersCatalog, setAllProvidersCatalog] = useState<GitProviderItem[]>([])
   const [providers, setProviders] = useState<GitProviderItem[]>([])
+  const [providersTotal, setProvidersTotal] = useState(0)
+  const [providersTotalPages, setProvidersTotalPages] = useState(1)
   const [repos, setRepos] = useState<CodeRepositoryItem[]>([])
+  const [reposTotal, setReposTotal] = useState(0)
+  const [reposTotalPages, setReposTotalPages] = useState(1)
   const [summary, setSummary] = useState({
     totalCount: 0,
     readyCount: 0,
@@ -201,12 +207,21 @@ export function RepositoriesPage() {
     setSearch: setRepoSearch,
     filterValues: repoFilters,
     setFilterValues: setRepoFilters,
+    page: repoPage,
+    setPage: setRepoPage,
+    perPage: repoPerPage,
+    setPerPage: setRepoPerPage,
+    buildDetailNavState: buildRepoDetailNavState,
   } = usePersistedListFilters('code_repositories')
   const {
     search: providerSearch,
     setSearch: setProviderSearch,
     filterValues: providerFilters,
     setFilterValues: setProviderFilters,
+    page: providerPage,
+    setPage: setProviderPage,
+    perPage: providerPerPage,
+    setPerPage: setProviderPerPage,
   } = usePersistedListFilters('git_providers')
 
   // Modais de detalhes (lista -> clica -> detalhes)
@@ -233,31 +248,70 @@ export function RepositoriesPage() {
   const [selectedExternalIds, setSelectedExternalIds] = useState<string[]>([])
   const [addingRepos, setAddingRepos] = useState(false)
 
-  const loadAll = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true)
-    try {
-      const [typesRes, providersRes, reposRes] = await Promise.all([
-        api.listGitProviderTypes(),
-        api.listGitProviders(),
-        api.listRepositories(),
-      ])
-      setProviderTypes(typesRes)
-      setProviders(providersRes)
-      setRepos(reposRes.items)
-      setSummary(reposRes.summary)
-    } catch (err) {
-      if (!silent) {
-        toastError(
-          err instanceof Error ? err.message : 'Erro ao carregar repositórios de código.',
-        )
+  const loadAll = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true)
+      try {
+        const [typesRes, allProvidersRes, providersRes, reposRes] = await Promise.all([
+          api.listGitProviderTypes(),
+          api.listGitProviders({ perPage: 500 }),
+          api.listGitProviders({
+            providerType: providerFilters.providerType || undefined,
+            accountType: providerFilters.accountType || undefined,
+            search: providerSearch.trim() || undefined,
+            page: providerPage,
+            perPage: providerPerPage,
+          }),
+          api.listRepositories({
+            status: repoFilters.status || undefined,
+            visibility: repoFilters.visibility || undefined,
+            providerId: repoFilters.providerId || undefined,
+            search: repoSearch.trim() || undefined,
+            page: repoPage,
+            perPage: repoPerPage,
+          }),
+        ])
+        setProviderTypes(typesRes)
+        setAllProvidersCatalog(allProvidersRes.items)
+        setProviders(providersRes.items)
+        setProvidersTotal(providersRes.total)
+        setProvidersTotalPages(providersRes.totalPages)
+        if (providersRes.page !== providerPage) setProviderPage(providersRes.page)
+
+        setRepos(reposRes.items)
+        setReposTotal(reposRes.total)
+        setReposTotalPages(reposRes.totalPages)
+        if (reposRes.page !== repoPage) setRepoPage(reposRes.page)
+        setSummary(reposRes.summary)
+      } catch (err) {
+        if (!silent) {
+          toastError(
+            err instanceof Error ? err.message : 'Erro ao carregar repositórios de código.',
+          )
+        }
+      } finally {
+        if (!silent) setLoading(false)
       }
-    } finally {
-      if (!silent) setLoading(false)
-    }
-  }, [])
+    },
+    [
+      providerFilters,
+      providerSearch,
+      providerPage,
+      providerPerPage,
+      setProviderPage,
+      repoFilters,
+      repoSearch,
+      repoPage,
+      repoPerPage,
+      setRepoPage,
+    ],
+  )
 
   useEffect(() => {
-    void loadAll()
+    const timer = setTimeout(() => {
+      void loadAll()
+    }, 150)
+    return () => clearTimeout(timer)
   }, [loadAll])
 
   const hasActiveJobs = useMemo(
@@ -317,13 +371,13 @@ export function RepositoriesPage() {
         key: 'providerId',
         label: 'Provedor Git',
         allLabel: 'Todos os provedores',
-        options: providers.map((p) => ({
+        options: allProvidersCatalog.map((p) => ({
           value: p.id,
           label: p.name,
         })),
       },
     ],
-    [providers],
+    [allProvidersCatalog],
   )
 
   const providerFilterDefinitions = useMemo<FilterFieldDefinition[]>(
@@ -350,62 +404,8 @@ export function RepositoriesPage() {
     [providerTypes],
   )
 
-  const filteredLocalRepos = useMemo(() => {
-    return repos.filter((r) => {
-      if (
-        !matchesSearchQuery(
-          repoSearch,
-          r.fullName,
-          r.name,
-          r.slug,
-          r.language,
-          r.localPath,
-          r.defaultBranch,
-        )
-      ) {
-        return false
-      }
-      if (repoFilters.status && r.status !== repoFilters.status) return false
-      if (repoFilters.visibility === 'PRIVATE' && !r.isPrivate) return false
-      if (repoFilters.visibility === 'PUBLIC' && r.isPrivate) return false
-      if (repoFilters.providerId && r.gitProviderId !== repoFilters.providerId) {
-        return false
-      }
-      return true
-    })
-  }, [repos, repoSearch, repoFilters])
-
-  const filteredProviders = useMemo(() => {
-    return providers.filter((prov) => {
-      const appSlug =
-        typeof prov.config?.appSlug === 'string' ? prov.config.appSlug : undefined
-      if (
-        !matchesSearchQuery(
-          providerSearch,
-          prov.name,
-          prov.accountLogin,
-          appSlug,
-          getProviderTypeLabel(prov.providerType, providerTypes),
-        )
-      ) {
-        return false
-      }
-      if (
-        providerFilters.providerType &&
-        prov.providerType !== providerFilters.providerType
-      ) {
-        return false
-      }
-      if (
-        providerFilters.accountType &&
-        (prov.accountType || '').toLowerCase() !==
-          providerFilters.accountType.toLowerCase()
-      ) {
-        return false
-      }
-      return true
-    })
-  }, [providers, providerTypes, providerSearch, providerFilters])
+  const filteredLocalRepos = repos
+  const filteredProviders = providers
 
   const isFilteringProviders = Boolean(
     providerSearch.trim() || hasActiveFilters(providerFilters),
@@ -435,8 +435,8 @@ export function RepositoriesPage() {
   }, [remoteRepos, remoteSearch])
 
   const selectedAddProvider = useMemo(
-    () => providers.find((p) => p.id === addProviderId) || null,
-    [providers, addProviderId],
+    () => allProvidersCatalog.find((p) => p.id === addProviderId) || null,
+    [allProvidersCatalog, addProviderId],
   )
 
   const selectedInstallation = useMemo(
@@ -616,7 +616,7 @@ export function RepositoriesPage() {
   }
 
   const openAddReposModal = (preferredProviderId?: string) => {
-    const targetId = preferredProviderId || providers[0]?.id || ''
+    const targetId = preferredProviderId || allProvidersCatalog[0]?.id || ''
     setAddProviderId(targetId)
     setRemoteSearch('')
     setSelectedExternalIds([])
@@ -731,26 +731,15 @@ export function RepositoriesPage() {
     }
   }
 
-  const buildNavigationState = () => ({
-    fromPath: '/repositories',
-    fromLabel: 'Repositórios de Código',
-    fromListKey: 'code_repositories',
-    snapshot: {
-      search: repoSearch,
-      filterValues: repoFilters,
-      selectedIds: [...repoSelection.selectedIds],
-    },
-  })
-
   const openRepositoryMetrics = (repoId: string) => {
     navigate(`/repositories/${repoId}/metrics`, {
-      state: buildNavigationState(),
+      state: buildRepoDetailNavState('/repositories', 'Repositórios de Código'),
     })
   }
 
   const openGlobalMetrics = () => {
     navigate('/repositories/metrics', {
-      state: buildNavigationState(),
+      state: buildRepoDetailNavState('/repositories', 'Repositórios de Código'),
     })
   }
 
@@ -922,9 +911,9 @@ export function RepositoriesPage() {
                     ) : filteredLocalRepos.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                          {providers.length === 0
+                          {allProvidersCatalog.length === 0
                             ? 'Conecte um provedor Git na aba "Provedores Git" para começar a baixar repositórios.'
-                            : repos.length === 0
+                            : summary.totalCount === 0
                               ? 'Nenhum repositório clonado ainda. Clique em "Adicionar Repositórios".'
                               : 'Nenhum repositório corresponde ao filtro informado.'}
                         </TableCell>
@@ -1040,6 +1029,16 @@ export function RepositoriesPage() {
                     )}
                   </TableBody>
                 </Table>
+
+                <TablePaginationBar
+                  total={reposTotal}
+                  page={repoPage}
+                  perPage={repoPerPage}
+                  totalPages={reposTotalPages}
+                  onPageChange={setRepoPage}
+                  onPerPageChange={setRepoPerPage}
+                  disabled={loading}
+                />
               </CardContent>
             </Card>
           ) : loading ? (
@@ -1175,6 +1174,18 @@ export function RepositoriesPage() {
               })}
             </div>
           )}
+
+          {reposViewMode !== 'table' && filteredLocalRepos.length > 0 && (
+            <TablePaginationBar
+              total={reposTotal}
+              page={repoPage}
+              perPage={repoPerPage}
+              totalPages={reposTotalPages}
+              onPageChange={setRepoPage}
+              onPerPageChange={setRepoPerPage}
+              disabled={loading}
+            />
+          )}
         </TabsContent>
 
         {/* ABA 2: PROVEDORES GIT */}
@@ -1245,7 +1256,7 @@ export function RepositoriesPage() {
                     ) : filteredProviders.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                          {isFilteringProviders && providers.length > 0
+                          {isFilteringProviders && allProvidersCatalog.length > 0
                             ? 'Nenhum provedor Git encontrado para a busca ou filtros aplicados.'
                             : 'Nenhum provedor Git conectado ainda. Clique em "Conectar Provedor".'}
                         </TableCell>
@@ -1345,6 +1356,16 @@ export function RepositoriesPage() {
                     )}
                   </TableBody>
                 </Table>
+
+                <TablePaginationBar
+                  total={providersTotal}
+                  page={providerPage}
+                  perPage={providerPerPage}
+                  totalPages={providersTotalPages}
+                  onPageChange={setProviderPage}
+                  onPerPageChange={setProviderPerPage}
+                  disabled={loading}
+                />
               </CardContent>
             </Card>
           ) : loading ? (
@@ -1459,6 +1480,18 @@ export function RepositoriesPage() {
                 </Card>
               ))}
             </div>
+          )}
+
+          {providersViewMode !== 'table' && filteredProviders.length > 0 && (
+            <TablePaginationBar
+              total={providersTotal}
+              page={providerPage}
+              perPage={providerPerPage}
+              totalPages={providersTotalPages}
+              onPageChange={setProviderPage}
+              onPerPageChange={setProviderPerPage}
+              disabled={loading}
+            />
           )}
         </TabsContent>
       </Tabs>

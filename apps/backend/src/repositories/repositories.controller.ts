@@ -59,9 +59,26 @@ export class RepositoriesController {
   }
 
   @Get('providers')
-  @ApiOperation({ summary: 'Lista provedores Git conectados (sem segredos)' })
-  listProviders() {
-    return this.repositoriesService.listProviders();
+  @ApiQuery({ name: 'providerType', required: false })
+  @ApiQuery({ name: 'accountType', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista provedores Git conectados (sem segredos) com paginação' })
+  listProviders(
+    @Query('providerType') providerType?: string,
+    @Query('accountType') accountType?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.repositoriesService.listProviders({
+      providerType,
+      accountType,
+      search,
+      page,
+      perPage,
+    });
   }
 
   @Post('providers/discover')
@@ -106,9 +123,29 @@ export class RepositoriesController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Lista repositórios de código clonados localmente' })
-  listRepositories() {
-    return this.repositoriesService.listRepositories();
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'visibility', enum: ['PRIVATE', 'PUBLIC'], required: false })
+  @ApiQuery({ name: 'providerId', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista repositórios de código clonados localmente com paginação' })
+  listRepositories(
+    @Query('status') status?: string,
+    @Query('visibility') visibility?: string,
+    @Query('providerId') providerId?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.repositoriesService.listRepositories({
+      status,
+      visibility,
+      providerId,
+      search,
+      page,
+      perPage,
+    });
   }
 
   @Post('add')

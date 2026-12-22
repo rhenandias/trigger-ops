@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { mkdir, rm } from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
+import { paginateArray } from '../common/pagination.util';
 import { CryptoService } from '../crypto/crypto.service';
 import {
   AiProvider,
@@ -166,9 +167,65 @@ export class AiProvidersService implements OnModuleInit {
     };
   }
 
-  async list() {
+  async list(filters?: {
+    connectionType?: 'CLI' | 'API';
+    authStatus?: string;
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
     const items = await this.providersRepo.find({ order: { createdAt: 'DESC' } });
-    return items.map((p) => this.serializeProvider(p));
+    const serialized = items.map((p) => this.serializeProvider(p));
+
+    const scoped = filters?.connectionType
+      ? serialized.filter((p) => p.connectionType === filters.connectionType)
+      : serialized;
+    const unfilteredTotal = scoped.length;
+
+    const searchNeedle = filters?.search?.trim().toLowerCase() || '';
+    const filtered = scoped.filter((p) => {
+      if (searchNeedle) {
+        const haystack = [
+          p.name,
+          p.slug,
+          p.defaultModel,
+          p.driver,
+          p.apiKeyHint,
+          p.baseUrl,
+          p.status?.version,
+          p.status?.binaryPath,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(searchNeedle)) return false;
+      }
+
+      if (filters?.authStatus) {
+        const isApi = p.connectionType === 'API';
+        const state = isApi
+          ? !p.hasApiKey
+            ? 'NOT_INSTALLED'
+            : p.status?.authenticated
+              ? 'AUTHENTICATED'
+              : 'UNAUTHENTICATED'
+          : !p.status?.installed
+            ? 'NOT_INSTALLED'
+            : !p.status?.authenticated
+              ? 'UNAUTHENTICATED'
+              : 'AUTHENTICATED';
+        if (state !== filters.authStatus) return false;
+      }
+      return true;
+    });
+
+    return {
+      ...paginateArray(filtered, {
+        page: filters?.page,
+        perPage: filters?.perPage,
+      }),
+      unfilteredTotal,
+    };
   }
 
   async scanOne(provider: AiProvider) {

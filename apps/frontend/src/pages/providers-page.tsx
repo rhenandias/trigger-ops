@@ -30,6 +30,7 @@ import {
   type FilterFieldDefinition,
 } from '@/components/data-list-toolbar'
 import { LoadingState } from '@/components/loading-state'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
@@ -84,7 +85,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/contexts/auth-context'
-import { usePersistedListFilters } from '@/contexts/list-state-context'
+import {
+  usePersistedListFilters,
+  usePersistedTablePagination,
+} from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   ApiProviderIcon,
@@ -98,7 +102,7 @@ import {
   type ApiAiProviderDriver,
   type CliTerminalAction,
 } from '@/lib/api'
-import { hasActiveFilters, matchesSearchQuery } from '@/lib/list-filters'
+import { hasActiveFilters } from '@/lib/list-filters'
 
 const EFFORT_OPTIONS = [
   { value: 'low', label: 'Baixo (low) — rápido e econômico' },
@@ -172,12 +176,35 @@ export function ProvidersPage() {
   const isAdmin = user?.role === 'ADMIN'
   const canTest = user?.role === 'ADMIN' || user?.role === 'OPERATOR'
 
-  const [providers, setProviders] = useState<AiProviderItem[]>([])
+  const [cliProviders, setCliProviders] = useState<AiProviderItem[]>([])
+  const [cliTotal, setCliTotal] = useState(0)
+  const [cliTotalPages, setCliTotalPages] = useState(1)
+
+  const [apiProviders, setApiProviders] = useState<AiProviderItem[]>([])
+  const [apiTotal, setApiTotal] = useState(0)
+  const [apiTotalPages, setApiTotalPages] = useState(1)
+  const [apiUnfilteredTotal, setApiUnfilteredTotal] = useState(0)
+
   const [loading, setLoading] = useState(true)
   const [scanning, setScanning] = useState(false)
   const [viewMode, setViewMode] = useViewMode('providers', 'table')
-  const { search, setSearch, filterValues, setFilterValues } =
-    usePersistedListFilters('providers')
+  const {
+    search,
+    setSearch,
+    filterValues,
+    setFilterValues,
+    page: apiPage,
+    setPage: setApiPage,
+    perPage: apiPerPage,
+    setPerPage: setApiPerPage,
+  } = usePersistedListFilters('providers')
+  const {
+    page: cliPage,
+    setPage: setCliPage,
+    perPage: cliPerPage,
+    setPerPage: setCliPerPage,
+    resetPage: resetCliPage,
+  } = usePersistedTablePagination('providers_cli')
 
   // Catálogo e criação de conector via API
   const [catalogOpen, setCatalogOpen] = useState(false)
@@ -238,9 +265,34 @@ export function ProvidersPage() {
   const loadProviders = async (silent = false) => {
     if (!silent) setLoading(true)
     try {
-      const list = await api.listAiProviders()
-      setProviders(list)
-      return list
+      const [cliRes, apiRes] = await Promise.all([
+        api.listAiProviders({
+          connectionType: 'CLI',
+          authStatus: filterValues.authStatus || undefined,
+          search: search.trim() || undefined,
+          page: cliPage,
+          perPage: cliPerPage,
+        }),
+        api.listAiProviders({
+          connectionType: 'API',
+          authStatus: filterValues.authStatus || undefined,
+          search: search.trim() || undefined,
+          page: apiPage,
+          perPage: apiPerPage,
+        }),
+      ])
+      setCliProviders(cliRes.items)
+      setCliTotal(cliRes.total)
+      setCliTotalPages(cliRes.totalPages)
+      if (cliRes.page !== cliPage) setCliPage(cliRes.page)
+
+      setApiProviders(apiRes.items)
+      setApiTotal(apiRes.total)
+      setApiTotalPages(apiRes.totalPages)
+      setApiUnfilteredTotal(apiRes.unfilteredTotal)
+      if (apiRes.page !== apiPage) setApiPage(apiRes.page)
+
+      return [...cliRes.items, ...apiRes.items]
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao carregar provedores.')
       return []
@@ -250,8 +302,12 @@ export function ProvidersPage() {
   }
 
   useEffect(() => {
-    void loadProviders()
-  }, [])
+    const timer = setTimeout(() => {
+      void loadProviders()
+    }, 150)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, filterValues, cliPage, cliPerPage, apiPage, apiPerPage])
 
   const syncFormWithProvider = (provider: AiProviderItem) => {
     setApiNameInput(provider.name)
@@ -416,7 +472,7 @@ export function ProvidersPage() {
   const handleBulkDeleteApiProviders = async () => {
     if (selectedIds.length === 0) return
     const targetIds = [...selectedIds]
-    const providerMap = new Map(allApiProviders.map((p) => [p.id, p]))
+    const providerMap = new Map(apiProviders.map((p) => [p.id, p]))
     const targets = targetIds
       .map((id) => providerMap.get(id))
       .filter((p): p is AiProviderItem => Boolean(p))
@@ -460,10 +516,10 @@ export function ProvidersPage() {
   const handleScanEnvironment = async () => {
     setScanning(true)
     try {
-      const updated = await api.scanAiProviders()
-      setProviders(updated)
+      const scanRes = await api.scanAiProviders()
+      await loadProviders(true)
       if (activeProvider) {
-        const refreshed = updated.find((p) => p.slug === activeProvider.slug)
+        const refreshed = scanRes.items.find((p) => p.slug === activeProvider.slug)
         if (refreshed) {
           setActiveProvider(refreshed)
         }
@@ -731,59 +787,8 @@ export function ProvidersPage() {
     [],
   )
 
-  const filteredProviders = useMemo(() => {
-    return providers.filter((p) => {
-      if (
-        !matchesSearchQuery(
-          search,
-          p.name,
-          p.slug,
-          p.defaultModel,
-          p.driver,
-          p.apiKeyHint,
-          p.baseUrl,
-          p.status?.version,
-          p.status?.binaryPath,
-        )
-      ) {
-        return false
-      }
-      const apiMode = isApiDriver(p.driver, p.connectionType)
-      const authState = apiMode
-        ? !p.hasApiKey
-          ? 'NOT_INSTALLED'
-          : p.status?.authenticated
-            ? 'AUTHENTICATED'
-            : 'UNAUTHENTICATED'
-        : !p.status?.installed
-          ? 'NOT_INSTALLED'
-          : !p.status?.authenticated
-            ? 'UNAUTHENTICATED'
-            : 'AUTHENTICATED'
-
-      if (filterValues.authStatus && authState !== filterValues.authStatus) {
-        return false
-      }
-      return true
-    })
-  }, [providers, search, filterValues])
-
-  const allCliProviders = useMemo(
-    () => providers.filter((p) => !isApiDriver(p.driver, p.connectionType)),
-    [providers],
-  )
-  const allApiProviders = useMemo(
-    () => providers.filter((p) => isApiDriver(p.driver, p.connectionType)),
-    [providers],
-  )
-  const filteredCliProviders = useMemo(
-    () => filteredProviders.filter((p) => !isApiDriver(p.driver, p.connectionType)),
-    [filteredProviders],
-  )
-  const filteredApiProviders = useMemo(
-    () => filteredProviders.filter((p) => isApiDriver(p.driver, p.connectionType)),
-    [filteredProviders],
-  )
+  const filteredCliProviders = cliProviders
+  const filteredApiProviders = apiProviders
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues))
   const visibleApiIds = useMemo(
@@ -834,11 +839,17 @@ export function ProvidersPage() {
 
       <DataListToolbar
         searchValue={search}
-        onSearchChange={setSearch}
+        onSearchChange={(val) => {
+          setSearch(val)
+          resetCliPage()
+        }}
         searchPlaceholder="Buscar por nome, slug, provedor ou modelo..."
         filters={filterDefinitions}
         filterValues={filterValues}
-        onFilterValuesChange={setFilterValues}
+        onFilterValuesChange={(vals) => {
+          setFilterValues(vals)
+          resetCliPage()
+        }}
         selectedCount={selectedCount}
         onClearSelection={clearSelection}
         toolbarActions={
@@ -866,11 +877,7 @@ export function ProvidersPage() {
             <div className="flex items-center gap-2">
               <Terminal className="size-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
               <CardTitle className="text-base">
-                Agentes Binários — CLI (
-                {filteredCliProviders.length === allCliProviders.length
-                  ? allCliProviders.length
-                  : `${filteredCliProviders.length} de ${allCliProviders.length}`}
-                )
+                Agentes Binários — CLI ({cliTotal.toLocaleString('pt-BR')})
               </CardTitle>
             </div>
             <CardDescription>
@@ -947,6 +954,16 @@ export function ProvidersPage() {
                 )}
               </TableBody>
             </Table>
+
+            <TablePaginationBar
+              total={cliTotal}
+              page={cliPage}
+              perPage={cliPerPage}
+              totalPages={cliTotalPages}
+              onPageChange={setCliPage}
+              onPerPageChange={setCliPerPage}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
       ) : (
@@ -955,7 +972,7 @@ export function ProvidersPage() {
             <Terminal className="size-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
             <div>
               <h2 className="text-base font-semibold">
-                Agentes Binários — CLI ({filteredCliProviders.length})
+                Agentes Binários — CLI ({cliTotal.toLocaleString('pt-BR')})
               </h2>
               <p className="text-xs text-muted-foreground">
                 CLIs instalados no servidor e autenticados via terminal interativo.
@@ -1019,6 +1036,18 @@ export function ProvidersPage() {
               ))}
             </div>
           )}
+
+          {filteredCliProviders.length > 0 && (
+            <TablePaginationBar
+              total={cliTotal}
+              page={cliPage}
+              perPage={cliPerPage}
+              totalPages={cliTotalPages}
+              onPageChange={setCliPage}
+              onPerPageChange={setCliPerPage}
+              disabled={loading}
+            />
+          )}
         </div>
       )}
 
@@ -1030,11 +1059,7 @@ export function ProvidersPage() {
               <div className="flex items-center gap-2">
                 <Cloud className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                 <CardTitle className="text-base">
-                  Agentes via API — Chave de API (
-                  {filteredApiProviders.length === allApiProviders.length
-                    ? allApiProviders.length
-                    : `${filteredApiProviders.length} de ${allApiProviders.length}`}
-                  )
+                  Agentes via API — Chave de API ({apiTotal.toLocaleString('pt-BR')})
                 </CardTitle>
               </div>
               <CardDescription>
@@ -1052,7 +1077,7 @@ export function ProvidersPage() {
           <CardContent>
             {loading ? (
               <LoadingState compact />
-            ) : allApiProviders.length === 0 ? (
+            ) : apiUnfilteredTotal === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 px-6 py-10 text-center">
                 <KeyRound className="mb-3 size-8 text-muted-foreground/60" aria-hidden="true" />
                 <p className="text-sm font-medium">Nenhum provedor via API cadastrado</p>
@@ -1072,6 +1097,7 @@ export function ProvidersPage() {
                 )}
               </div>
             ) : (
+              <>
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -1156,6 +1182,17 @@ export function ProvidersPage() {
                   )}
                 </TableBody>
               </Table>
+
+              <TablePaginationBar
+                total={apiTotal}
+                page={apiPage}
+                perPage={apiPerPage}
+                totalPages={apiTotalPages}
+                onPageChange={setApiPage}
+                onPerPageChange={setApiPerPage}
+                disabled={loading}
+              />
+              </>
             )}
           </CardContent>
         </Card>
@@ -1166,7 +1203,7 @@ export function ProvidersPage() {
               <Cloud className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               <div>
                 <h2 className="text-base font-semibold">
-                  Agentes via API — Chave de API ({filteredApiProviders.length})
+                  Agentes via API — Chave de API ({apiTotal.toLocaleString('pt-BR')})
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   Conexões diretas por chave de API (Google Gemini, Anthropic Claude e OpenAI).
@@ -1183,7 +1220,7 @@ export function ProvidersPage() {
 
           {loading ? (
             <LoadingState />
-          ) : allApiProviders.length === 0 ? (
+          ) : apiUnfilteredTotal === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center py-10 text-center">
                 <KeyRound className="mb-3 size-8 text-muted-foreground/60" aria-hidden="true" />
@@ -1272,6 +1309,18 @@ export function ProvidersPage() {
                 )
               })}
             </div>
+          )}
+
+          {filteredApiProviders.length > 0 && (
+            <TablePaginationBar
+              total={apiTotal}
+              page={apiPage}
+              perPage={apiPerPage}
+              totalPages={apiTotalPages}
+              onPageChange={setApiPage}
+              onPerPageChange={setApiPerPage}
+              disabled={loading}
+            />
           )}
         </div>
       )}

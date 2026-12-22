@@ -9,6 +9,10 @@ import { In, Repository } from 'typeorm';
 import { ArtifactsService } from '../artifacts/artifacts.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
+import {
   AiProvider,
   Execution,
   ExecutionArtifact,
@@ -174,13 +178,20 @@ export class ExecutionsService {
     hasArtifacts?: boolean;
     isResolved?: boolean;
     search?: string;
-    limit?: number;
+    page?: number | string;
+    perPage?: number | string;
+    limit?: number | string;
   }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
+      limit: filters?.limit,
+    });
+
     const qb = this.executionsRepo
       .createQueryBuilder('exec')
       .leftJoinAndSelect('exec.automation', 'automation')
-      .orderBy('exec.createdAt', 'DESC')
-      .take(Math.min(filters?.limit || 100, 300));
+      .orderBy('exec.createdAt', 'DESC');
 
     if (filters?.automationId === '__PLAYGROUND__') {
       qb.andWhere('exec.triggerType = :playgroundTrigger', {
@@ -220,7 +231,16 @@ export class ExecutionsService {
       );
     }
 
-    const rows = await qb.getMany();
+    let effectivePage = page;
+    let [rows, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (rows.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      rows = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
     const countMap = new Map<string, number>();
     const attachmentCountMap = new Map<string, number>();
 
@@ -251,7 +271,7 @@ export class ExecutionsService {
       }
     }
 
-    return rows.map((e) => ({
+    const items = rows.map((e) => ({
       id: e.id,
       automationId: e.automationId,
       automationName: this.resolveDisplayName(e),
@@ -272,6 +292,8 @@ export class ExecutionsService {
       finishedAt: e.finishedAt,
       createdAt: e.createdAt,
     }));
+
+    return buildPaginatedResult(items, total, effectivePage, perPage);
   }
 
   async findOne(id: string) {

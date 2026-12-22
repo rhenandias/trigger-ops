@@ -29,9 +29,31 @@ export class AutomationsController {
 
   @Get()
   @ApiQuery({ name: 'category', required: false })
-  @ApiOperation({ summary: 'Lista todas as Automações cadastradas' })
-  list(@Query('category') category?: string) {
-    return this.automationsService.list(category);
+  @ApiQuery({ name: 'executionMode', required: false })
+  @ApiQuery({ name: 'status', required: false, enum: ['ENABLED', 'DISABLED'] })
+  @ApiQuery({ name: 'trigger', required: false, enum: ['CRON', 'WEBHOOK', 'MANUAL_ONLY'] })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista as Automações cadastradas com paginação' })
+  list(
+    @Query('category') category?: string,
+    @Query('executionMode') executionMode?: string,
+    @Query('status') status?: string,
+    @Query('trigger') trigger?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.automationsService.list({
+      category,
+      executionMode,
+      status,
+      trigger,
+      search,
+      page,
+      perPage,
+    });
   }
 
   @Get(':idOrSlug')

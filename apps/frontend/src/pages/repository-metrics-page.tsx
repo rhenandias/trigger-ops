@@ -102,7 +102,7 @@ export function RepositoryMetricsPage() {
 
   const loadRepos = useCallback(async () => {
     try {
-      const res = await api.listRepositories()
+      const res = await api.listRepositories({ perPage: 500 })
       setRepos(res.items)
     } catch {
       // silencioso no refresh secundário
@@ -119,7 +119,7 @@ export function RepositoryMetricsPage() {
       }
       try {
         const [reposRes, metricsRes] = await Promise.all([
-          api.listRepositories(),
+          api.listRepositories({ perPage: 500 }),
           api.getRepositoryMetrics({
             repositoryId: id,
             days,

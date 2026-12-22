@@ -8,6 +8,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { Repository } from 'typeorm';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { Execution, ExecutionArtifact, TriggerType } from '../database/entities';
 import {
   ArtifactExtensionRule,
@@ -337,14 +341,21 @@ export class ArtifactsService {
     isPublic?: boolean;
     extension?: string;
     search?: string;
-    limit?: number;
+    page?: number | string;
+    perPage?: number | string;
+    limit?: number | string;
   }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
+      limit: filters?.limit,
+    });
+
     const qb = this.artifactsRepo
       .createQueryBuilder('artifact')
       .leftJoinAndSelect('artifact.automation', 'automation')
       .leftJoinAndSelect('artifact.execution', 'execution')
-      .orderBy('artifact.createdAt', 'DESC')
-      .take(Math.min(filters?.limit || 100, 300));
+      .orderBy('artifact.createdAt', 'DESC');
 
     if (filters?.automationId === '__PLAYGROUND__') {
       qb.andWhere('execution.triggerType = :playgroundTrigger', {
@@ -379,8 +390,23 @@ export class ArtifactsService {
       );
     }
 
-    const items = await qb.getMany();
-    return items.map((item) => this.serializeSummary(item));
+    let effectivePage = page;
+    let [items, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (items.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      items = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    return buildPaginatedResult(
+      items.map((item) => this.serializeSummary(item)),
+      total,
+      effectivePage,
+      perPage,
+    );
   }
 
   async findOne(id: string) {

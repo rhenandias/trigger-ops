@@ -116,6 +116,9 @@ export class Automation {
   @Column({ name: 'webhook_filter_expr', type: 'jsonb', nullable: true })
   webhookFilterExpr: Record<string, unknown> | null;
 
+  @Column({ name: 'webhook_auto_resolve_skipped', default: false })
+  webhookAutoResolveSkipped: boolean;
+
   @OneToMany(() => AutomationCredential, (ac) => ac.automation, { cascade: true })
   credentials: AutomationCredential[];
 

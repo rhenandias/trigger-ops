@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import * as crypto from 'crypto';
 import { In, Repository } from 'typeorm';
 import {
   ARTIFACTS_CONFIG_SETTING_KEY,
@@ -38,6 +39,11 @@ import {
   PromptAttachmentContext,
   PromptRepositoryContext,
 } from './prompt-composer.util';
+import {
+  BUILTIN_WEBHOOK_FILTER_PRESETS,
+  WEBHOOK_FILTER_PRESETS_SETTING_KEY,
+  WebhookFilterPresetItem,
+} from '../webhooks/webhook-filter-presets.util';
 
 export const BRANDING_CONFIG_SETTING_KEY = 'branding.config';
 const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB por imagem
@@ -665,6 +671,146 @@ export class SettingsService {
       channelCount: channels.length,
       repositoryCount: repositories.length,
       attachmentCount: previewAttachments.length,
+    };
+  }
+
+  private async readCustomWebhookFilterPresets(): Promise<WebhookFilterPresetItem[]> {
+    const record = await this.settingsRepo.findOne({
+      where: { key: WEBHOOK_FILTER_PRESETS_SETTING_KEY },
+    });
+    if (!record?.value) return [];
+
+    try {
+      const parsed = JSON.parse(record.value) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      const items: WebhookFilterPresetItem[] = [];
+      for (const raw of parsed) {
+        if (!raw || typeof raw !== 'object') continue;
+        const obj = raw as Record<string, unknown>;
+        const id = String(obj.id || '').trim();
+        const title = String(obj.title || '').trim();
+        const path = String(obj.path || '').trim();
+        const equals = obj.equals !== undefined && obj.equals !== null ? String(obj.equals).trim() : '';
+        if (!id || !title || !path || !equals) continue;
+        const description =
+          String(obj.description || '').trim() ||
+          `Aciona quando ${path} é igual a "${equals}"`;
+        items.push({
+          id,
+          title,
+          description,
+          path,
+          equals,
+          isBuiltIn: false,
+          createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : null,
+        });
+      }
+      return items;
+    } catch {
+      return [];
+    }
+  }
+
+  async getWebhookFilterPresets(): Promise<WebhookFilterPresetItem[]> {
+    const custom = await this.readCustomWebhookFilterPresets();
+    return [
+      ...BUILTIN_WEBHOOK_FILTER_PRESETS.map((item) => ({ ...item })),
+      ...custom,
+    ];
+  }
+
+  async createWebhookFilterPreset(input: {
+    title: string;
+    description?: string;
+    path: string;
+    equals: string;
+  }): Promise<{ preset: WebhookFilterPresetItem; items: WebhookFilterPresetItem[] }> {
+    const title = String(input.title || '').trim();
+    const path = String(input.path || '').trim();
+    const equals = input.equals !== undefined && input.equals !== null ? String(input.equals).trim() : '';
+    const rawDescription = String(input.description || '').trim();
+
+    if (title.length < 2 || title.length > 80) {
+      throw new BadRequestException('O título do filtro deve ter entre 2 e 80 caracteres.');
+    }
+    if (!path || path.length > 200) {
+      throw new BadRequestException('Informe um caminho JSON válido (máx. 200 caracteres).');
+    }
+    if (!equals || equals.length > 200) {
+      throw new BadRequestException('Informe o valor esperado para o filtro (máx. 200 caracteres).');
+    }
+    if (rawDescription.length > 180) {
+      throw new BadRequestException('A descrição curta deve ter no máximo 180 caracteres.');
+    }
+
+    const custom = await this.readCustomWebhookFilterPresets();
+    const allExisting = [...BUILTIN_WEBHOOK_FILTER_PRESETS, ...custom];
+    const normalizedTitle = title.toLowerCase();
+    if (allExisting.some((item) => item.title.trim().toLowerCase() === normalizedTitle)) {
+      throw new BadRequestException(`Já existe um filtro pré-definido com o título "${title}".`);
+    }
+
+    const preset: WebhookFilterPresetItem = {
+      id: crypto.randomUUID(),
+      title,
+      description: rawDescription || `Aciona quando ${path} é igual a "${equals}"`,
+      path,
+      equals,
+      isBuiltIn: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextCustom = [...custom, preset];
+    const entity = this.settingsRepo.create({
+      key: WEBHOOK_FILTER_PRESETS_SETTING_KEY,
+      value: JSON.stringify(nextCustom),
+    });
+    await this.settingsRepo.save(entity);
+
+    return {
+      preset,
+      items: [
+        ...BUILTIN_WEBHOOK_FILTER_PRESETS.map((item) => ({ ...item })),
+        ...nextCustom,
+      ],
+    };
+  }
+
+  async deleteWebhookFilterPreset(
+    id: string,
+  ): Promise<{ deleted: boolean; id: string; items: WebhookFilterPresetItem[] }> {
+    const targetId = String(id || '').trim();
+    if (
+      !targetId ||
+      targetId.startsWith('builtin:') ||
+      BUILTIN_WEBHOOK_FILTER_PRESETS.some((b) => b.id === targetId)
+    ) {
+      throw new BadRequestException('Filtros pré-definidos padrão do catálogo não podem ser removidos.');
+    }
+
+    const custom = await this.readCustomWebhookFilterPresets();
+    const nextCustom = custom.filter((item) => item.id !== targetId);
+    if (nextCustom.length === custom.length) {
+      throw new NotFoundException('Filtro personalizado não encontrado.');
+    }
+
+    if (nextCustom.length === 0) {
+      await this.settingsRepo.delete({ key: WEBHOOK_FILTER_PRESETS_SETTING_KEY });
+    } else {
+      const entity = this.settingsRepo.create({
+        key: WEBHOOK_FILTER_PRESETS_SETTING_KEY,
+        value: JSON.stringify(nextCustom),
+      });
+      await this.settingsRepo.save(entity);
+    }
+
+    return {
+      deleted: true,
+      id: targetId,
+      items: [
+        ...BUILTIN_WEBHOOK_FILTER_PRESETS.map((item) => ({ ...item })),
+        ...nextCustom,
+      ],
     };
   }
 }

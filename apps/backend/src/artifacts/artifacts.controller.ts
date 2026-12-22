@@ -70,19 +70,23 @@ export class ArtifactsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Lista artefatos gerados pelas execuções' })
+  @ApiOperation({ summary: 'Lista artefatos gerados pelas execuções com paginação' })
   @ApiQuery({ name: 'automationId', required: false })
   @ApiQuery({ name: 'executionId', required: false })
   @ApiQuery({ name: 'isPublic', required: false, enum: ['true', 'false'] })
   @ApiQuery({ name: 'extension', required: false })
   @ApiQuery({ name: 'search', required: false })
-  @ApiQuery({ name: 'limit', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
   list(
     @Query('automationId') automationId?: string,
     @Query('executionId') executionId?: string,
     @Query('isPublic') isPublic?: string,
     @Query('extension') extension?: string,
     @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
     @Query('limit') limit?: string,
   ) {
     return this.artifactsService.list({
@@ -91,7 +95,9 @@ export class ArtifactsController {
       isPublic: isPublic === 'true' ? true : isPublic === 'false' ? false : undefined,
       extension: extension || undefined,
       search: search || undefined,
-      limit: limit ? parseInt(limit, 10) : undefined,
+      page,
+      perPage,
+      limit,
     });
   }
 

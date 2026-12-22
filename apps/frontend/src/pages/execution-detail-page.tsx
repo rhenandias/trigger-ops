@@ -39,6 +39,7 @@ import {
 import { ExecutionResolutionBadge } from '@/components/execution-resolution'
 import { LoadingState } from '@/components/loading-state'
 import { MarkdownViewer } from '@/components/markdown-viewer'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import {
   AlertDialog,
@@ -83,8 +84,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuth } from '@/contexts/auth-context'
 import {
+  paginateClientList,
   resolveBackNavigation,
   useListStateStore,
+  usePersistedTablePagination,
 } from '@/contexts/list-state-context'
 import { api, type ExecutionDetail } from '@/lib/api'
 import { renderStatusBadge } from '@/pages/executions-page'
@@ -200,6 +203,32 @@ export function ExecutionDetailPage() {
   const [manualIsPublic, setManualIsPublic] = useState(false)
   const [creatingArtifact, setCreatingArtifact] = useState(false)
   const logEndRef = useRef<HTMLDivElement | null>(null)
+  const attachmentsPag = usePersistedTablePagination(
+    `execution_attachments_${id || 'current'}`,
+  )
+  const deliveriesPag = usePersistedTablePagination(
+    `execution_deliveries_${id || 'current'}`,
+  )
+
+  const pagedAttachments = useMemo(
+    () =>
+      paginateClientList(
+        detail?.attachments ?? [],
+        attachmentsPag.page,
+        attachmentsPag.perPage,
+      ),
+    [detail?.attachments, attachmentsPag.page, attachmentsPag.perPage],
+  )
+
+  const pagedDeliveries = useMemo(
+    () =>
+      paginateClientList(
+        detail?.deliveries ?? [],
+        deliveriesPag.page,
+        deliveriesPag.perPage,
+      ),
+    [detail?.deliveries, deliveriesPag.page, deliveriesPag.perPage],
+  )
 
   const fetchDetail = async (isInitial = false) => {
     if (!id) return
@@ -843,6 +872,7 @@ export function ExecutionDetailPage() {
                   Nenhum anexo de entrada foi utilizado nesta execução.
                 </div>
               ) : (
+                <>
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -855,7 +885,7 @@ export function ExecutionDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {detail.attachments.map((att) => (
+                    {pagedAttachments.items.map((att) => (
                       <TableRow key={att.id}>
                         <TableCell className="font-medium">
                           <div className="flex items-center gap-2">
@@ -917,6 +947,16 @@ export function ExecutionDetailPage() {
                     ))}
                   </TableBody>
                 </Table>
+
+                <TablePaginationBar
+                  total={pagedAttachments.total}
+                  page={pagedAttachments.page}
+                  perPage={pagedAttachments.perPage}
+                  totalPages={pagedAttachments.totalPages}
+                  onPageChange={attachmentsPag.setPage}
+                  onPerPageChange={attachmentsPag.setPerPage}
+                />
+                </>
               )}
             </CardContent>
           </Card>
@@ -973,6 +1013,7 @@ export function ExecutionDetailPage() {
                   Nenhuma notificação disparada para esta execução.
                 </div>
               ) : (
+                <>
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -985,7 +1026,7 @@ export function ExecutionDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {detail.deliveries.map((d) => (
+                    {pagedDeliveries.items.map((d) => (
                       <TableRow key={d.id}>
                         <TableCell className="font-medium">{d.channelName}</TableCell>
                         <TableCell>
@@ -1041,6 +1082,16 @@ export function ExecutionDetailPage() {
                     ))}
                   </TableBody>
                 </Table>
+
+                <TablePaginationBar
+                  total={pagedDeliveries.total}
+                  page={pagedDeliveries.page}
+                  perPage={pagedDeliveries.perPage}
+                  totalPages={pagedDeliveries.totalPages}
+                  onPageChange={deliveriesPag.setPage}
+                  onPerPageChange={deliveriesPag.setPerPage}
+                />
+                </>
               )}
             </CardContent>
           </Card>

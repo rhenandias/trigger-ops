@@ -9,6 +9,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 import { AttachmentsService } from '../attachments/attachments.service';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { CryptoService } from '../crypto/crypto.service';
 import {
   AiProvider,
@@ -90,6 +94,7 @@ export class AutomationsService {
       webhookSlug: item.webhookSlug,
       hasWebhookSecret: Boolean(item.webhookSecretEncrypted),
       webhookFilterExpr: item.webhookFilterExpr,
+      webhookAutoResolveSkipped: Boolean(item.webhookAutoResolveSkipped),
       credentialIds: (item.credentials ?? [])
         .map((c) => c.credentialId)
         .filter((id): id is string => Boolean(id)),
@@ -126,21 +131,94 @@ export class AutomationsService {
     };
   }
 
-  async list(category?: string) {
-    const where = category ? { category } : {};
-    const items = await this.automationsRepo.find({
-      where,
-      relations: [
-        'aiProvider',
-        'credentials',
-        'channels',
-        'repositories',
-        'attachments',
-        'attachments.attachment',
-      ],
-      order: { createdAt: 'DESC' },
+  async list(filters?: {
+    category?: string;
+    executionMode?: string;
+    status?: string;
+    trigger?: string;
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
     });
-    return items.map((a) => this.serializeAutomation(a));
+
+    const qb = this.automationsRepo
+      .createQueryBuilder('auto')
+      .leftJoinAndSelect('auto.aiProvider', 'aiProvider')
+      .leftJoinAndSelect('auto.credentials', 'credentials')
+      .leftJoinAndSelect('auto.channels', 'channels')
+      .leftJoinAndSelect('auto.repositories', 'repositories')
+      .leftJoinAndSelect('auto.attachments', 'attachments')
+      .leftJoinAndSelect('attachments.attachment', 'attachment')
+      .orderBy('auto.createdAt', 'DESC');
+
+    if (filters?.category?.trim()) {
+      qb.andWhere('auto.category = :category', { category: filters.category.trim() });
+    }
+    if (
+      filters?.executionMode &&
+      Object.values(ExecutionMode).includes(filters.executionMode as ExecutionMode)
+    ) {
+      qb.andWhere('auto.executionMode = :executionMode', {
+        executionMode: filters.executionMode,
+      });
+    }
+    if (filters?.status === 'ENABLED') {
+      qb.andWhere('auto.isEnabled = true');
+    } else if (filters?.status === 'DISABLED') {
+      qb.andWhere('auto.isEnabled = false');
+    }
+    if (filters?.trigger === 'CRON') {
+      qb.andWhere('auto.cronEnabled = true');
+    } else if (filters?.trigger === 'WEBHOOK') {
+      qb.andWhere('auto.webhookEnabled = true');
+    } else if (filters?.trigger === 'MANUAL_ONLY') {
+      qb.andWhere('(auto.cronEnabled = false AND auto.webhookEnabled = false)');
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        `(LOWER(auto.name) LIKE :q OR LOWER(auto.slug) LIKE :q OR LOWER(auto.category) LIKE :q OR LOWER(auto.description) LIKE :q OR LOWER(COALESCE(aiProvider.name, '')) LIKE :q OR LOWER(COALESCE(auto.aiModel, '')) LIKE :q)`,
+        { q },
+      );
+    }
+
+    let effectivePage = page;
+    const [[items, total], rawCategories] = await Promise.all([
+      qb.skip(offset).take(perPage).getManyAndCount(),
+      this.automationsRepo
+        .createQueryBuilder('catAuto')
+        .select('DISTINCT catAuto.category', 'category')
+        .getRawMany<{ category: string }>(),
+    ]);
+
+    let finalItems = items;
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (finalItems.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      finalItems = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    const categories = rawCategories
+      .map((row) => String(row.category || '').trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+    return {
+      ...buildPaginatedResult(
+        finalItems.map((a) => this.serializeAutomation(a)),
+        total,
+        effectivePage,
+        perPage,
+      ),
+      categories,
+    };
   }
 
   async findEntityByIdOrSlug(idOrSlug: string): Promise<Automation> {
@@ -236,6 +314,7 @@ export class AutomationsService {
         ? this.cryptoService.encryptJson({ secret: dto.webhookSecret.trim() })
         : null,
       webhookFilterExpr: dto.webhookFilterExpr ?? null,
+      webhookAutoResolveSkipped: dto.webhookAutoResolveSkipped ?? false,
       repositoryAccessMode: dto.repositoryAccessMode ?? RepositoryAccessMode.NONE,
       defaultRepositoryPermission:
         dto.defaultRepositoryPermission ?? RepositoryPermission.READ_ONLY,
@@ -327,6 +406,9 @@ export class AutomationsService {
     }
     if (dto.webhookFilterExpr !== undefined) {
       item.webhookFilterExpr = dto.webhookFilterExpr;
+    }
+    if (dto.webhookAutoResolveSkipped !== undefined) {
+      item.webhookAutoResolveSkipped = dto.webhookAutoResolveSkipped;
     }
     if (dto.repositoryAccessMode !== undefined) {
       item.repositoryAccessMode = dto.repositoryAccessMode;
