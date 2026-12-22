@@ -10,6 +10,10 @@ import { Queue } from 'bullmq';
 import { writeFile } from 'fs/promises';
 import * as path from 'path';
 import { In, Repository } from 'typeorm';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { CryptoService } from '../crypto/crypto.service';
 import {
   CodeRepository,
@@ -153,12 +157,58 @@ export class RepositoriesService {
     }
   }
 
-  async listProviders() {
-    const providers = await this.providersRepo.find({
-      relations: ['repositories'],
-      order: { createdAt: 'DESC' },
+  async listProviders(filters?: {
+    providerType?: string;
+    accountType?: string;
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
     });
-    return providers.map((p) => this.serializeProvider(p));
+
+    const qb = this.providersRepo
+      .createQueryBuilder('prov')
+      .leftJoinAndSelect('prov.repositories', 'repositories')
+      .orderBy('prov.createdAt', 'DESC');
+
+    if (filters?.providerType?.trim()) {
+      qb.andWhere('CAST(prov.providerType AS text) = :providerType', {
+        providerType: filters.providerType.trim(),
+      });
+    }
+    if (filters?.accountType?.trim()) {
+      qb.andWhere('prov.accountType = :accountType', {
+        accountType: filters.accountType.trim(),
+      });
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        `(LOWER(prov.name) LIKE :q OR LOWER(COALESCE(prov.accountLogin, '')) LIKE :q OR LOWER(CAST(prov.providerType AS text)) LIKE :q)`,
+        { q },
+      );
+    }
+
+    let effectivePage = page;
+    let [providers, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (providers.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      providers = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    return buildPaginatedResult(
+      providers.map((p) => this.serializeProvider(p)),
+      total,
+      effectivePage,
+      perPage,
+    );
   }
 
   async createProvider(dto: CreateGitProviderDto) {
@@ -324,19 +374,87 @@ export class RepositoriesService {
     });
   }
 
-  async listRepositories() {
-    const items = await this.reposRepo.find({
-      relations: ['gitProvider'],
-      order: { fullName: 'ASC' },
+  async listRepositories(filters?: {
+    status?: string;
+    visibility?: string;
+    providerId?: string;
+    search?: string;
+    page?: number | string;
+    perPage?: number | string;
+  }) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
     });
 
-    const totalDiskBytes = items.reduce((acc, r) => acc + Number(r.diskSizeBytes || 0), 0);
+    const qb = this.reposRepo
+      .createQueryBuilder('repo')
+      .leftJoinAndSelect('repo.gitProvider', 'gitProvider')
+      .orderBy('repo.fullName', 'ASC');
+
+    if (
+      filters?.status &&
+      Object.values(CodeRepositoryStatus).includes(filters.status as CodeRepositoryStatus)
+    ) {
+      qb.andWhere('repo.status = :status', { status: filters.status });
+    }
+    if (filters?.visibility === 'PRIVATE') {
+      qb.andWhere('repo.isPrivate = true');
+    } else if (filters?.visibility === 'PUBLIC') {
+      qb.andWhere('repo.isPrivate = false');
+    }
+    if (filters?.providerId?.trim()) {
+      qb.andWhere('repo.gitProviderId = :providerId', {
+        providerId: filters.providerId.trim(),
+      });
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        `(LOWER(repo.fullName) LIKE :q OR LOWER(repo.slug) LIKE :q OR LOWER(repo.localPath) LIKE :q OR LOWER(repo.defaultBranch) LIKE :q OR LOWER(COALESCE(repo.language, '')) LIKE :q)`,
+        { q },
+      );
+    }
+
+    const [[pagedItems, total], summaryRaw] = await Promise.all([
+      qb.skip(offset).take(perPage).getManyAndCount(),
+      this.reposRepo
+        .createQueryBuilder('r')
+        .select('COUNT(r.id)', 'totalCount')
+        .addSelect(
+          `SUM(CASE WHEN r.status = '${CodeRepositoryStatus.READY}' THEN 1 ELSE 0 END)`,
+          'readyCount',
+        )
+        .addSelect('COALESCE(SUM(r.diskSizeBytes), 0)', 'totalDiskBytes')
+        .getRawOne<{
+          totalCount: string;
+          readyCount: string;
+          totalDiskBytes: string;
+        }>(),
+    ]);
+
+    let effectivePage = page;
+    let finalItems = pagedItems;
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (finalItems.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      finalItems = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
     return {
-      items: items.map((r) => this.serializeRepository(r)),
+      ...buildPaginatedResult(
+        finalItems.map((r) => this.serializeRepository(r)),
+        total,
+        effectivePage,
+        perPage,
+      ),
       summary: {
-        totalCount: items.length,
-        readyCount: items.filter((r) => r.status === CodeRepositoryStatus.READY).length,
-        totalDiskBytes,
+        totalCount: parseInt(summaryRaw?.totalCount || '0', 10) || 0,
+        readyCount: parseInt(summaryRaw?.readyCount || '0', 10) || 0,
+        totalDiskBytes: Number(summaryRaw?.totalDiskBytes || 0) || 0,
         baseDir: this.gitRunner.baseDir,
       },
     };

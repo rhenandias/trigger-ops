@@ -17,6 +17,7 @@ import {
   ExecutionResolutionBadge,
 } from '@/components/execution-resolution'
 import { LoadingState } from '@/components/loading-state'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,10 +49,16 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useAuth } from '@/contexts/auth-context'
-import { useListStateStore } from '@/contexts/list-state-context'
+import {
+  useListStateStore,
+  usePersistedTablePagination,
+} from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import { api, type ExecutionSummary } from '@/lib/api'
-import { renderStatusBadge } from '@/pages/executions-page'
+import {
+  DEFAULT_EXECUTION_STATUSES,
+  renderStatusBadge,
+} from '@/pages/executions-page'
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B'
@@ -80,7 +87,18 @@ export function DashboardPage() {
   const [artifactsCount, setArtifactsCount] = useState(0)
   const [publicArtifactsCount, setPublicArtifactsCount] = useState(0)
   const [recentExecs, setRecentExecs] = useState<ExecutionSummary[]>([])
-  const [loading, setLoading] = useState(true)
+  const [execsTotal, setExecsTotal] = useState(0)
+  const [execsTotalPages, setExecsTotalPages] = useState(1)
+  const [loadingStats, setLoadingStats] = useState(true)
+  const [loadingExecs, setLoadingExecs] = useState(true)
+
+  const {
+    page,
+    setPage,
+    perPage,
+    setPerPage,
+    buildDetailNavState,
+  } = usePersistedTablePagination('dashboard_executions')
 
   const visibleIds = useMemo(() => recentExecs.map((ex) => ex.id), [recentExecs])
   const {
@@ -96,53 +114,89 @@ export function DashboardPage() {
     clearSelection,
   } = useRowSelection(visibleIds, 'dashboard_executions')
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true)
+  const loadStats = useCallback(async () => {
+    setLoadingStats(true)
     try {
-      const [automations, creds, reposRes, providers, channels, artifacts, execs] =
-        await Promise.all([
-          api.listAutomations().catch(() => []),
-          api.listCredentials().catch(() => []),
-          api.listRepositories().catch(() => ({
-            items: [],
-            summary: { totalCount: 0, readyCount: 0, totalDiskBytes: 0, baseDir: '/data/repos' },
-          })),
-          api.listAiProviders().catch(() => []),
-          api.listChannels().catch(() => []),
-          api.listArtifacts().catch(() => []),
-          api.listExecutions().catch(() => []),
-        ])
-      setAutomationsCount(automations.filter((a) => a.isEnabled).length)
-      setCredsCount(creds.length)
+      const [
+        activeAutomations,
+        creds,
+        reposRes,
+        providers,
+        activeChannels,
+        allArtifacts,
+        publicArtifacts,
+      ] = await Promise.all([
+        api.listAutomations({ status: 'ENABLED', perPage: 1 }).catch(() => ({ total: 0 })),
+        api.listCredentials({ perPage: 1 }).catch(() => ({ total: 0 })),
+        api.listRepositories({ perPage: 1 }).catch(() => ({
+          items: [],
+          total: 0,
+          page: 1,
+          perPage: 1,
+          totalPages: 1,
+          summary: { totalCount: 0, readyCount: 0, totalDiskBytes: 0, baseDir: '/data/repos' },
+        })),
+        api.listAiProviders({ perPage: 500 }).catch(() => ({ items: [] })),
+        api.listChannels({ status: 'ENABLED', perPage: 1 }).catch(() => ({ total: 0 })),
+        api.listArtifacts({ perPage: 1 }).catch(() => ({ total: 0 })),
+        api.listArtifacts({ isPublic: 'true', perPage: 1 }).catch(() => ({ total: 0 })),
+      ])
+      setAutomationsCount(activeAutomations.total)
+      setCredsCount(creds.total)
       setReposCount(reposRes.summary.totalCount)
       setReposDiskBytes(reposRes.summary.totalDiskBytes)
-      setProvidersCount(providers.filter((p) => p.status?.authenticated).length)
-      setChannelsCount(channels.filter((c) => c.isEnabled).length)
-      setArtifactsCount(artifacts.length)
-      setPublicArtifactsCount(artifacts.filter((a) => a.isPublic).length)
-      setRecentExecs(execs.slice(0, 10))
+      setProvidersCount(providers.items.filter((p) => p.status?.authenticated).length)
+      setChannelsCount(activeChannels.total)
+      setArtifactsCount(allArtifacts.total)
+      setPublicArtifactsCount(publicArtifacts.total)
     } finally {
-      setLoading(false)
+      setLoadingStats(false)
     }
   }, [])
 
+  const loadExecutions = useCallback(async () => {
+    setLoadingExecs(true)
+    try {
+      const execsRes = await api
+        .listExecutions({
+          status: DEFAULT_EXECUTION_STATUSES,
+          page,
+          perPage,
+        })
+        .catch(() => ({
+          items: [] as ExecutionSummary[],
+          total: 0,
+          page: 1,
+          perPage,
+          totalPages: 1,
+        }))
+      setRecentExecs(execsRes.items)
+      setExecsTotal(execsRes.total)
+      setExecsTotalPages(execsRes.totalPages)
+      if (execsRes.page !== page) {
+        setPage(execsRes.page)
+      }
+    } finally {
+      setLoadingExecs(false)
+    }
+  }, [page, perPage, setPage])
+
+  const loadDashboard = useCallback(async () => {
+    await Promise.all([loadStats(), loadExecutions()])
+  }, [loadStats, loadExecutions])
+
   useEffect(() => {
-    void loadDashboard()
-  }, [loadDashboard])
+    void loadStats()
+  }, [loadStats])
+
+  useEffect(() => {
+    void loadExecutions()
+  }, [loadExecutions])
 
   const openExecutionDetail = (id: string, tab?: 'artifacts') => {
     const target = tab ? `/executions/${id}?tab=${tab}` : `/executions/${id}`
     navigate(target, {
-      state: {
-        fromPath: '/',
-        fromLabel: 'Dashboard',
-        fromListKey: 'dashboard_executions',
-        snapshot: {
-          search: '',
-          filterValues: {},
-          selectedIds: [...selectedIds],
-        },
-      },
+      state: buildDetailNavState('/', 'Dashboard'),
     })
   }
 
@@ -167,6 +221,7 @@ export function DashboardPage() {
   }
 
   const totalCols = canEdit ? 10 : 9
+  const loading = loadingStats
 
   return (
     <div className="space-y-6">
@@ -292,10 +347,10 @@ export function DashboardPage() {
             <History className="size-4 text-emerald-600 dark:text-emerald-400" />
           </CardHeader>
           <CardContent>
-            {loading ? (
+            {loadingExecs ? (
               <Skeleton className="h-7 w-12" />
             ) : (
-              <div className="text-2xl font-semibold">{recentExecs.length}</div>
+              <div className="text-2xl font-semibold">{execsTotal.toLocaleString('pt-BR')}</div>
             )}
             <p className="mt-1 text-xs text-muted-foreground">Últimas execuções registradas</p>
           </CardContent>
@@ -364,7 +419,7 @@ export function DashboardPage() {
                     checked={allVisibleSelected}
                     indeterminate={someVisibleSelected}
                     onCheckedChange={() => toggleAllVisible()}
-                    disabled={loading || recentExecs.length === 0}
+                    disabled={loadingExecs || recentExecs.length === 0}
                     aria-label="Selecionar todas as execuções recentes"
                   />
                 </TableHead>
@@ -380,7 +435,7 @@ export function DashboardPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {loading ? (
+              {loadingExecs ? (
                 <TableRow>
                   <TableCell colSpan={totalCols}>
                     <LoadingState compact />
@@ -500,6 +555,16 @@ export function DashboardPage() {
               )}
             </TableBody>
           </Table>
+
+          <TablePaginationBar
+            total={execsTotal}
+            page={page}
+            perPage={perPage}
+            totalPages={execsTotalPages}
+            onPageChange={setPage}
+            onPerPageChange={setPerPage}
+            disabled={loadingExecs}
+          />
         </CardContent>
       </Card>
     </div>

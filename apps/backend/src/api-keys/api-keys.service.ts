@@ -2,6 +2,10 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from '../common/pagination.util';
 import { CryptoService } from '../crypto/crypto.service';
 import { ApiKey } from '../database/entities';
 import { CreateApiKeyDto } from './dto/create-api-key.dto';
@@ -14,21 +18,54 @@ export class ApiKeysService {
     private readonly cryptoService: CryptoService,
   ) {}
 
-  async listByUser(userId: string) {
-    const keys = await this.apiKeysRepo.find({
-      where: { userId },
-      order: { createdAt: 'DESC' },
+  async listByUser(
+    userId: string,
+    filters?: {
+      search?: string;
+      page?: number | string;
+      perPage?: number | string;
+    },
+  ) {
+    const { page, perPage, offset } = normalizePagination({
+      page: filters?.page,
+      perPage: filters?.perPage,
     });
 
-    return keys.map((k) => ({
-      id: k.id,
-      name: k.name,
-      keyPrefix: k.keyPrefix,
-      scopes: k.scopes,
-      lastUsedAt: k.lastUsedAt,
-      expiresAt: k.expiresAt,
-      createdAt: k.createdAt,
-    }));
+    const qb = this.apiKeysRepo
+      .createQueryBuilder('ak')
+      .where('ak.userId = :userId', { userId })
+      .orderBy('ak.createdAt', 'DESC');
+
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(`(LOWER(ak.name) LIKE :q OR LOWER(ak.keyPrefix) LIKE :q)`, { q });
+    }
+
+    let effectivePage = page;
+    let [keys, total] = await qb.skip(offset).take(perPage).getManyAndCount();
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (keys.length === 0 && total > 0 && page > totalPages) {
+      effectivePage = totalPages;
+      keys = await qb
+        .skip((effectivePage - 1) * perPage)
+        .take(perPage)
+        .getMany();
+    }
+
+    return buildPaginatedResult(
+      keys.map((k) => ({
+        id: k.id,
+        name: k.name,
+        keyPrefix: k.keyPrefix,
+        scopes: k.scopes,
+        lastUsedAt: k.lastUsedAt,
+        expiresAt: k.expiresAt,
+        createdAt: k.createdAt,
+      })),
+      total,
+      effectivePage,
+      perPage,
+    );
   }
 
   async create(userId: string, dto: CreateApiKeyDto) {

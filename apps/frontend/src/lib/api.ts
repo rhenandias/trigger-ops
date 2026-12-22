@@ -117,8 +117,15 @@ export interface CodeRepositoryItem {
   updatedAt: string
 }
 
-export interface CodeRepositoryListResponse {
-  items: CodeRepositoryItem[]
+export interface PaginatedResponse<T> {
+  items: T[]
+  total: number
+  page: number
+  perPage: number
+  totalPages: number
+}
+
+export interface CodeRepositoryListResponse extends PaginatedResponse<CodeRepositoryItem> {
   summary: {
     totalCount: number
     readyCount: number
@@ -573,6 +580,7 @@ export interface AutomationItem {
   webhookSlug: string | null
   hasWebhookSecret?: boolean
   webhookFilterExpr?: Record<string, unknown> | null
+  webhookAutoResolveSkipped?: boolean
   credentialIds: string[]
   tagFilters: string[]
   channelIds?: string[]
@@ -793,6 +801,16 @@ export interface BrandingConfig {
   updatedAt: string | null
 }
 
+export interface WebhookFilterPresetItem {
+  id: string
+  title: string
+  description: string
+  path: string
+  equals: string
+  isBuiltIn: boolean
+  createdAt?: string | null
+}
+
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY)
 }
@@ -857,7 +875,14 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
 
-  listUsers: () => request<ManagedUser[]>('/users'),
+  listUsers: (params?: { search?: string; page?: number; perPage?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.search?.trim()) qs.set('search', params.search.trim())
+    if (params?.page) qs.set('page', String(params.page))
+    if (params?.perPage) qs.set('perPage', String(params.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<ManagedUser>>(query ? `/users?${query}` : '/users')
+  },
   createUser: (payload: { name: string; email: string; password: string; role: UserRole }) =>
     request<ManagedUser>('/users', { method: 'POST', body: JSON.stringify(payload) }),
   updateUser: (
@@ -867,7 +892,14 @@ export const api = {
   deleteUser: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/users/${id}`, { method: 'DELETE' }),
 
-  listApiKeys: () => request<ApiKeyItem[]>('/api-keys'),
+  listApiKeys: (params?: { search?: string; page?: number; perPage?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.search?.trim()) qs.set('search', params.search.trim())
+    if (params?.page) qs.set('page', String(params.page))
+    if (params?.perPage) qs.set('perPage', String(params.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<ApiKeyItem>>(query ? `/api-keys?${query}` : '/api-keys')
+  },
   createApiKey: (name: string, scopes?: string[]) =>
     request<CreatedApiKey>('/api-keys', { method: 'POST', body: JSON.stringify({ name, scopes }) }),
   revokeApiKey: (id: string) =>
@@ -875,8 +907,34 @@ export const api = {
 
   // Credentials Hub
   getCredentialTypes: () => request<CredentialTypeSchema[]>('/credentials/types'),
-  listCredentials: (type?: CredentialType) =>
-    request<CredentialItem[]>(type ? `/credentials?type=${type}` : '/credentials'),
+  listCredentials: (
+    filters?:
+      | CredentialType
+      | {
+          type?: CredentialType | string
+          testStatus?: string
+          search?: string
+          page?: number
+          perPage?: number
+        },
+  ) => {
+    if (!filters) return request<PaginatedResponse<CredentialItem>>('/credentials')
+    if (typeof filters === 'string') {
+      return request<PaginatedResponse<CredentialItem>>(
+        `/credentials?type=${encodeURIComponent(filters)}`,
+      )
+    }
+    const qs = new URLSearchParams()
+    if (filters.type) qs.set('type', filters.type)
+    if (filters.testStatus) qs.set('testStatus', filters.testStatus)
+    if (filters.search?.trim()) qs.set('search', filters.search.trim())
+    if (filters.page) qs.set('page', String(filters.page))
+    if (filters.perPage) qs.set('perPage', String(filters.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<CredentialItem>>(
+      query ? `/credentials?${query}` : '/credentials',
+    )
+  },
   createCredential: (payload: {
     slug: string
     name: string
@@ -905,7 +963,24 @@ export const api = {
     ),
 
   // AI Providers
-  listAiProviders: () => request<AiProviderItem[]>('/ai-providers'),
+  listAiProviders: (filters?: {
+    connectionType?: AiProviderConnectionType
+    authStatus?: string
+    search?: string
+    page?: number
+    perPage?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (filters?.connectionType) qs.set('connectionType', filters.connectionType)
+    if (filters?.authStatus) qs.set('authStatus', filters.authStatus)
+    if (filters?.search?.trim()) qs.set('search', filters.search.trim())
+    if (filters?.page) qs.set('page', String(filters.page))
+    if (filters?.perPage) qs.set('perPage', String(filters.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<AiProviderItem> & { unfilteredTotal: number }>(
+      query ? `/ai-providers?${query}` : '/ai-providers',
+    )
+  },
   createApiAiProvider: (payload: {
     name: string
     slug?: string
@@ -923,7 +998,11 @@ export const api = {
     request<{ deleted: boolean; slug: string }>(`/ai-providers/${slug}`, {
       method: 'DELETE',
     }),
-  scanAiProviders: () => request<AiProviderItem[]>('/ai-providers/scan', { method: 'POST' }),
+  scanAiProviders: () =>
+    request<PaginatedResponse<AiProviderItem> & { unfilteredTotal: number }>(
+      '/ai-providers/scan',
+      { method: 'POST' },
+    ),
   getAiProviderStatus: (slug: string) => request<AiProviderStatus>(`/ai-providers/${slug}/status`),
   discoverAiModels: (slug: string) =>
     request<{ slug: string; models: string[]; discoveredLive: boolean }>(
@@ -996,7 +1075,28 @@ export const api = {
     ),
 
   // Automations
-  listAutomations: () => request<AutomationItem[]>('/automations'),
+  listAutomations: (filters?: {
+    category?: string
+    executionMode?: string
+    status?: string
+    trigger?: string
+    search?: string
+    page?: number
+    perPage?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (filters?.category) qs.set('category', filters.category)
+    if (filters?.executionMode) qs.set('executionMode', filters.executionMode)
+    if (filters?.status) qs.set('status', filters.status)
+    if (filters?.trigger) qs.set('trigger', filters.trigger)
+    if (filters?.search?.trim()) qs.set('search', filters.search.trim())
+    if (filters?.page) qs.set('page', String(filters.page))
+    if (filters?.perPage) qs.set('perPage', String(filters.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<AutomationItem> & { categories?: string[] }>(
+      query ? `/automations?${query}` : '/automations',
+    )
+  },
   createAutomation: (payload: Record<string, unknown>) =>
     request<AutomationItem>('/automations', { method: 'POST', body: JSON.stringify(payload) }),
   updateAutomation: (idOrSlug: string, payload: Record<string, unknown>) =>
@@ -1023,7 +1123,24 @@ export const api = {
 
   // Notification Channels
   getChannelTypes: () => request<ChannelTypeSchema[]>('/channels/types'),
-  listChannels: () => request<NotificationChannelItem[]>('/channels'),
+  listChannels: (filters?: {
+    type?: string
+    status?: string
+    search?: string
+    page?: number
+    perPage?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (filters?.type) qs.set('type', filters.type)
+    if (filters?.status) qs.set('status', filters.status)
+    if (filters?.search?.trim()) qs.set('search', filters.search.trim())
+    if (filters?.page) qs.set('page', String(filters.page))
+    if (filters?.perPage) qs.set('perPage', String(filters.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<NotificationChannelItem>>(
+      query ? `/channels?${query}` : '/channels',
+    )
+  },
   createChannel: (payload: {
     slug: string
     name: string
@@ -1075,12 +1192,16 @@ export const api = {
           hasArtifacts?: 'true' | 'false'
           isResolved?: 'true' | 'false'
           search?: string
+          page?: number
+          perPage?: number
           limit?: number
         },
   ) => {
-    if (!filters) return request<ExecutionSummary[]>('/executions')
+    if (!filters) return request<PaginatedResponse<ExecutionSummary>>('/executions')
     if (typeof filters === 'string') {
-      return request<ExecutionSummary[]>(`/executions?status=${encodeURIComponent(filters)}`)
+      return request<PaginatedResponse<ExecutionSummary>>(
+        `/executions?status=${encodeURIComponent(filters)}`,
+      )
     }
     const params = new URLSearchParams()
     if (filters.automationId) params.set('automationId', filters.automationId)
@@ -1096,9 +1217,11 @@ export const api = {
     if (filters.hasArtifacts) params.set('hasArtifacts', filters.hasArtifacts)
     if (filters.isResolved) params.set('isResolved', filters.isResolved)
     if (filters.search?.trim()) params.set('search', filters.search.trim())
-    if (filters.limit) params.set('limit', String(filters.limit))
+    if (filters.page) params.set('page', String(filters.page))
+    if (filters.perPage) params.set('perPage', String(filters.perPage))
+    if (filters.limit && !filters.perPage) params.set('limit', String(filters.limit))
     const qs = params.toString()
-    return request<ExecutionSummary[]>(qs ? `/executions?${qs}` : '/executions')
+    return request<PaginatedResponse<ExecutionSummary>>(qs ? `/executions?${qs}` : '/executions')
   },
   getExecution: (id: string) => request<ExecutionDetail>(`/executions/${id}`),
   cancelExecution: (id: string) =>
@@ -1227,10 +1350,49 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  listWebhookFilterPresets: () =>
+    request<WebhookFilterPresetItem[]>('/settings/webhook-filter-presets'),
+  createWebhookFilterPreset: (payload: {
+    title: string
+    description?: string
+    path: string
+    equals: string
+  }) =>
+    request<{ preset: WebhookFilterPresetItem; items: WebhookFilterPresetItem[] }>(
+      '/settings/webhook-filter-presets',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  deleteWebhookFilterPreset: (id: string) =>
+    request<{ deleted: boolean; id: string; items: WebhookFilterPresetItem[] }>(
+      `/settings/webhook-filter-presets/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
 
   // Code Repositories & Git Providers
   listGitProviderTypes: () => request<GitProviderTypeMeta[]>('/repositories/provider-types'),
-  listGitProviders: () => request<GitProviderItem[]>('/repositories/providers'),
+  listGitProviders: (filters?: {
+    providerType?: string
+    accountType?: string
+    search?: string
+    page?: number
+    perPage?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (filters?.providerType) qs.set('providerType', filters.providerType)
+    if (filters?.accountType) qs.set('accountType', filters.accountType)
+    if (filters?.search?.trim()) qs.set('search', filters.search.trim())
+    if (filters?.page) qs.set('page', String(filters.page))
+    if (filters?.perPage) qs.set('perPage', String(filters.perPage))
+    const query = qs.toString()
+    return request<PaginatedResponse<GitProviderItem>>(
+      query ? `/repositories/providers?${query}` : '/repositories/providers',
+    )
+  },
   discoverGitProvider: (payload: {
     providerType: GitProviderType
     config: Record<string, unknown>
@@ -1280,7 +1442,24 @@ export const api = {
     }),
   listRemoteRepositories: (providerId: string) =>
     request<RemoteRepositoryItem[]>(`/repositories/providers/${providerId}/remote`),
-  listRepositories: () => request<CodeRepositoryListResponse>('/repositories'),
+  listRepositories: (filters?: {
+    status?: string
+    visibility?: string
+    providerId?: string
+    search?: string
+    page?: number
+    perPage?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (filters?.status) qs.set('status', filters.status)
+    if (filters?.visibility) qs.set('visibility', filters.visibility)
+    if (filters?.providerId) qs.set('providerId', filters.providerId)
+    if (filters?.search?.trim()) qs.set('search', filters.search.trim())
+    if (filters?.page) qs.set('page', String(filters.page))
+    if (filters?.perPage) qs.set('perPage', String(filters.perPage))
+    const query = qs.toString()
+    return request<CodeRepositoryListResponse>(query ? `/repositories?${query}` : '/repositories')
+  },
   getRepositoryMetrics: (params?: {
     repositoryId?: string
     days?: number
@@ -1324,6 +1503,8 @@ export const api = {
     isPublic?: 'true' | 'false'
     extension?: string
     search?: string
+    page?: number
+    perPage?: number
   }) => {
     const params = new URLSearchParams()
     if (filters?.automationId) params.set('automationId', filters.automationId)
@@ -1331,8 +1512,10 @@ export const api = {
     if (filters?.isPublic) params.set('isPublic', filters.isPublic)
     if (filters?.extension) params.set('extension', filters.extension)
     if (filters?.search?.trim()) params.set('search', filters.search.trim())
+    if (filters?.page) params.set('page', String(filters.page))
+    if (filters?.perPage) params.set('perPage', String(filters.perPage))
     const qs = params.toString()
-    return request<ArtifactSummary[]>(qs ? `/artifacts?${qs}` : '/artifacts')
+    return request<PaginatedResponse<ArtifactSummary>>(qs ? `/artifacts?${qs}` : '/artifacts')
   },
   getArtifact: (id: string) => request<ArtifactDetail>(`/artifacts/${id}`),
   getArtifactDownloadUrl: (id: string) => {

@@ -76,7 +76,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewModeToggle, useViewMode } from '@/components/view-mode-toggle'
 import { LoadingState } from '@/components/loading-state'
+import { TablePaginationBar } from '@/components/table-pagination-bar'
 import { useAuth } from '@/contexts/auth-context'
+import {
+  paginateClientList,
+  usePersistedListFilters,
+  usePersistedTablePagination,
+} from '@/contexts/list-state-context'
 import {
   defaultLoginLogoDark,
   defaultLoginLogoLight,
@@ -196,7 +202,14 @@ export function SettingsPage() {
   const [newExtLabel, setNewExtLabel] = useState('')
   const [newExtMime, setNewExtMime] = useState('text/plain')
   const [newExtBinary, setNewExtBinary] = useState<'text' | 'binary'>('text')
-  const [extensionSearch, setExtensionSearch] = useState('')
+  const {
+    search: extensionSearch,
+    setSearch: setExtensionSearch,
+    page: artExtPage,
+    setPage: setArtExtPage,
+    perPage: artExtPerPage,
+    setPerPage: setArtExtPerPage,
+  } = usePersistedListFilters('settings_artifact_extensions')
 
   // Estado Anexos de Entrada (Retenção, tamanho máximo e extensões permitidas)
   const [attachmentsSettings, setAttachmentsSettings] = useState<AttachmentSettingsConfig | null>(
@@ -209,10 +222,19 @@ export function SettingsPage() {
   const [newAttExtLabel, setNewAttExtLabel] = useState('')
   const [newAttExtMime, setNewAttExtMime] = useState('text/plain')
   const [newAttExtBinary, setNewAttExtBinary] = useState<'text' | 'binary'>('text')
-  const [attExtensionSearch, setAttExtensionSearch] = useState('')
+  const {
+    search: attExtensionSearch,
+    setSearch: setAttExtensionSearch,
+    page: attExtPage,
+    setPage: setAttExtPage,
+    perPage: attExtPerPage,
+    setPerPage: setAttExtPerPage,
+  } = usePersistedListFilters('settings_attachment_extensions')
 
   // Estado API Keys
   const [keys, setKeys] = useState<ApiKeyItem[]>([])
+  const [keysTotal, setKeysTotal] = useState(0)
+  const [keysTotalPages, setKeysTotalPages] = useState(1)
   const [keysViewMode, setKeysViewMode] = useViewMode('settings_apikeys', 'table')
   const [loadingKeys, setLoadingKeys] = useState(true)
   const [keyDialogOpen, setKeyDialogOpen] = useState(false)
@@ -220,9 +242,12 @@ export function SettingsPage() {
   const [creatingKey, setCreatingKey] = useState(false)
   const [createdKey, setCreatedKey] = useState<CreatedApiKey | null>(null)
   const [copied, setCopied] = useState(false)
+  const keysPag = usePersistedTablePagination('settings_apikeys')
 
   // Estado Usuários (ADMIN)
   const [users, setUsers] = useState<ManagedUser[]>([])
+  const [usersTotal, setUsersTotal] = useState(0)
+  const [usersTotalPages, setUsersTotalPages] = useState(1)
   const [usersViewMode, setUsersViewMode] = useViewMode('settings_users', 'table')
   const [loadingUsers, setLoadingUsers] = useState(false)
   const [userDialogOpen, setUserDialogOpen] = useState(false)
@@ -231,6 +256,7 @@ export function SettingsPage() {
   const [newUserPassword, setNewUserPassword] = useState('')
   const [newUserRole, setNewUserRole] = useState<UserRole>('OPERATOR')
   const [creatingUser, setCreatingUser] = useState(false)
+  const usersPag = usePersistedTablePagination('settings_users')
 
   const keyIds = useMemo(() => keys.map((k) => k.id), [keys])
   const keysSelection = useRowSelection(keyIds, 'settings_apikeys')
@@ -284,9 +310,19 @@ export function SettingsPage() {
     )
   }, [attachmentsSettings, attExtensionSearch])
 
+  const pagedArtifactExtensions = useMemo(
+    () => paginateClientList(filteredArtifactExtensions, artExtPage, artExtPerPage),
+    [filteredArtifactExtensions, artExtPage, artExtPerPage],
+  )
+
+  const pagedAttachmentExtensions = useMemo(
+    () => paginateClientList(filteredAttachmentExtensions, attExtPage, attExtPerPage),
+    [filteredAttachmentExtensions, attExtPage, attExtPerPage],
+  )
+
   const visibleArtifactExts = useMemo(
-    () => filteredArtifactExtensions.map((r) => r.ext),
-    [filteredArtifactExtensions],
+    () => pagedArtifactExtensions.items.map((r) => r.ext),
+    [pagedArtifactExtensions.items],
   )
   const artifactExtSelection = useRowSelection(
     visibleArtifactExts,
@@ -294,8 +330,8 @@ export function SettingsPage() {
   )
 
   const visibleAttachmentExts = useMemo(
-    () => filteredAttachmentExtensions.map((r) => r.ext),
-    [filteredAttachmentExtensions],
+    () => pagedAttachmentExtensions.items.map((r) => r.ext),
+    [pagedAttachmentExtensions.items],
   )
   const attachmentExtSelection = useRowSelection(
     visibleAttachmentExts,
@@ -407,8 +443,16 @@ export function SettingsPage() {
   const loadKeys = async () => {
     setLoadingKeys(true)
     try {
-      const data = await api.listApiKeys()
-      setKeys(data)
+      const data = await api.listApiKeys({
+        page: keysPag.page,
+        perPage: keysPag.perPage,
+      })
+      setKeys(data.items)
+      setKeysTotal(data.total)
+      setKeysTotalPages(data.totalPages)
+      if (data.page !== keysPag.page) {
+        keysPag.setPage(data.page)
+      }
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao carregar API Keys.')
     } finally {
@@ -420,8 +464,16 @@ export function SettingsPage() {
     if (!isAdmin) return
     setLoadingUsers(true)
     try {
-      const data = await api.listUsers()
-      setUsers(data)
+      const data = await api.listUsers({
+        page: usersPag.page,
+        perPage: usersPag.perPage,
+      })
+      setUsers(data.items)
+      setUsersTotal(data.total)
+      setUsersTotalPages(data.totalPages)
+      if (data.page !== usersPag.page) {
+        usersPag.setPage(data.page)
+      }
     } catch (err) {
       toastError(err instanceof Error ? err.message : 'Erro ao carregar usuários.')
     } finally {
@@ -477,14 +529,22 @@ export function SettingsPage() {
   }
 
   useEffect(() => {
-    loadKeys()
     loadPromptTemplate()
     loadArtifactsSettings()
     loadAttachmentsSettings()
+  }, [])
+
+  useEffect(() => {
+    void loadKeys()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keysPag.page, keysPag.perPage])
+
+  useEffect(() => {
     if (isAdmin) {
-      loadUsers()
+      void loadUsers()
     }
-  }, [isAdmin])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, usersPag.page, usersPag.perPage])
 
   const handleNewExtChange = (raw: string) => {
     setNewExtInput(raw)
@@ -1400,6 +1460,18 @@ export function SettingsPage() {
                     </Card>
                   ))}
                 </div>
+              )}
+
+              {(keysViewMode === 'table' || keys.length > 0) && (
+                <TablePaginationBar
+                  total={keysTotal}
+                  page={keysPag.page}
+                  perPage={keysPag.perPage}
+                  totalPages={keysTotalPages}
+                  onPageChange={keysPag.setPage}
+                  onPerPageChange={keysPag.setPerPage}
+                  disabled={loadingKeys}
+                />
               )}
             </CardContent>
           </Card>
@@ -2345,6 +2417,18 @@ export function SettingsPage() {
                     })}
                   </div>
                 )}
+
+                {(usersViewMode === 'table' || users.length > 0) && (
+                  <TablePaginationBar
+                    total={usersTotal}
+                    page={usersPag.page}
+                    perPage={usersPag.perPage}
+                    totalPages={usersTotalPages}
+                    onPageChange={usersPag.setPage}
+                    onPerPageChange={usersPag.setPerPage}
+                    disabled={loadingUsers}
+                  />
+                )}
               </CardContent>
             </Card>
           </TabsContent>
@@ -2600,7 +2684,7 @@ export function SettingsPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filteredArtifactExtensions.length === 0 ? (
+                      {pagedArtifactExtensions.items.length === 0 ? (
                         <TableRow>
                           <TableCell
                             colSpan={isAdmin ? 6 : 4}
@@ -2610,7 +2694,7 @@ export function SettingsPage() {
                           </TableCell>
                         </TableRow>
                       ) : (
-                        filteredArtifactExtensions.map((rule) => (
+                        pagedArtifactExtensions.items.map((rule) => (
                           <TableRow
                             key={rule.ext}
                             data-state={
@@ -2705,6 +2789,16 @@ export function SettingsPage() {
                       )}
                     </TableBody>
                   </Table>
+
+                  <TablePaginationBar
+                    total={pagedArtifactExtensions.total}
+                    page={pagedArtifactExtensions.page}
+                    perPage={pagedArtifactExtensions.perPage}
+                    totalPages={pagedArtifactExtensions.totalPages}
+                    onPageChange={setArtExtPage}
+                    onPerPageChange={setArtExtPerPage}
+                    disabled={savingArtifactsSettings}
+                  />
                 </CardContent>
               </Card>
             </>
@@ -2984,7 +3078,7 @@ export function SettingsPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filteredAttachmentExtensions.length === 0 ? (
+                      {pagedAttachmentExtensions.items.length === 0 ? (
                         <TableRow>
                           <TableCell
                             colSpan={isAdmin ? 6 : 4}
@@ -2994,7 +3088,7 @@ export function SettingsPage() {
                           </TableCell>
                         </TableRow>
                       ) : (
-                        filteredAttachmentExtensions.map((rule) => (
+                        pagedAttachmentExtensions.items.map((rule) => (
                           <TableRow
                             key={rule.ext}
                             data-state={
@@ -3092,6 +3186,16 @@ export function SettingsPage() {
                       )}
                     </TableBody>
                   </Table>
+
+                  <TablePaginationBar
+                    total={pagedAttachmentExtensions.total}
+                    page={pagedAttachmentExtensions.page}
+                    perPage={pagedAttachmentExtensions.perPage}
+                    totalPages={pagedAttachmentExtensions.totalPages}
+                    onPageChange={setAttExtPage}
+                    onPerPageChange={setAttExtPerPage}
+                    disabled={savingAttachmentsSettings}
+                  />
                 </CardContent>
               </Card>
             </>

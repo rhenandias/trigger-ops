@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -10,7 +10,9 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 import { Public } from '../auth/public.decorator';
@@ -178,6 +180,28 @@ class UpdateAttachmentsSettingsDto {
   resetToDefault?: boolean;
 }
 
+class CreateWebhookFilterPresetDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  title: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(180)
+  description?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  path: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  equals: string;
+}
+
 @ApiTags('Settings')
 @ApiBearerAuth()
 @Controller('settings')
@@ -249,5 +273,31 @@ export class SettingsController {
   })
   updateAttachmentsConfig(@Body() dto: UpdateAttachmentsSettingsDto) {
     return this.settingsService.updateAttachmentsConfig(dto);
+  }
+
+  @Get('webhook-filter-presets')
+  @ApiOperation({
+    summary: 'Lista o catálogo de filtros determinísticos de webhook (padrão e personalizados)',
+  })
+  getWebhookFilterPresets() {
+    return this.settingsService.getWebhookFilterPresets();
+  }
+
+  @Post('webhook-filter-presets')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({
+    summary: 'Cria um novo filtro determinístico de webhook personalizado para uso recorrente',
+  })
+  createWebhookFilterPreset(@Body() dto: CreateWebhookFilterPresetDto) {
+    return this.settingsService.createWebhookFilterPreset(dto);
+  }
+
+  @Delete('webhook-filter-presets/:id')
+  @Roles(UserRole.ADMIN, UserRole.OPERATOR)
+  @ApiOperation({
+    summary: 'Remove um filtro determinístico de webhook personalizado',
+  })
+  deleteWebhookFilterPreset(@Param('id') id: string) {
+    return this.settingsService.deleteWebhookFilterPreset(id);
   }
 }

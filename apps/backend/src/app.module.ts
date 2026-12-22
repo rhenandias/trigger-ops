@@ -29,6 +29,7 @@ import { AddPostgresqlCredentialType1700000000013 } from './database/migrations/
 import { AddArtifactContainerStorage1700000000014 } from './database/migrations/1700000000014-AddArtifactContainerStorage';
 import { AddAttachments1700000000015 } from './database/migrations/1700000000015-AddAttachments';
 import { AddExecutionResolution1700000000016 } from './database/migrations/1700000000016-AddExecutionResolution';
+import { AddWebhookAutoResolveSkipped1700000000017 } from './database/migrations/1700000000017-AddWebhookAutoResolveSkipped';
 import { ExecutionsModule } from './executions/executions.module';
 import { HealthModule } from './health/health.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -70,6 +71,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
           AddArtifactContainerStorage1700000000014,
           AddAttachments1700000000015,
           AddExecutionResolution1700000000016,
+          AddWebhookAutoResolveSkipped1700000000017,
         ],
         migrationsRun: true,
         synchronize: false,

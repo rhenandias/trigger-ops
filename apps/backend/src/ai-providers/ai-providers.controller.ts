@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, MessageEvent, Param, Post, Put, Sse } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, MessageEvent, Param, Post, Put, Query, Sse } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Observable } from 'rxjs';
 import { AuthenticatedPrincipal, CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
@@ -26,9 +26,30 @@ export class AiProvidersController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Lista provedores de IA com status de instalação e autenticação no ambiente' })
-  list() {
-    return this.aiProvidersService.list();
+  @ApiQuery({ name: 'connectionType', enum: ['CLI', 'API'], required: false })
+  @ApiQuery({
+    name: 'authStatus',
+    enum: ['AUTHENTICATED', 'UNAUTHENTICATED', 'NOT_INSTALLED'],
+    required: false,
+  })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
+  @ApiOperation({ summary: 'Lista provedores de IA com status de instalação, autenticação e paginação' })
+  list(
+    @Query('connectionType') connectionType?: 'CLI' | 'API',
+    @Query('authStatus') authStatus?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
+  ) {
+    return this.aiProvidersService.list({
+      connectionType,
+      authStatus,
+      search,
+      page,
+      perPage,
+    });
   }
 
   @Post()

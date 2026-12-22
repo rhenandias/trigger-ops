@@ -36,8 +36,10 @@ export class ExecutionsController {
   @ApiQuery({ name: 'hasArtifacts', enum: ['true', 'false'], required: false })
   @ApiQuery({ name: 'isResolved', enum: ['true', 'false'], required: false })
   @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'perPage', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiOperation({ summary: 'Lista o histórico de execuções' })
+  @ApiOperation({ summary: 'Lista o histórico de execuções com paginação' })
   list(
     @Query('automationId') automationId?: string,
     @Query('status') status?: string | string[],
@@ -45,6 +47,8 @@ export class ExecutionsController {
     @Query('hasArtifacts') hasArtifacts?: string,
     @Query('isResolved') isResolved?: string,
     @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('perPage') perPage?: string,
     @Query('limit') limit?: string,
   ) {
     const validStatuses = new Set<string>(Object.values(ExecutionStatus));
@@ -62,7 +66,9 @@ export class ExecutionsController {
       isResolved:
         isResolved === 'true' ? true : isResolved === 'false' ? false : undefined,
       search,
-      limit: limit ? parseInt(limit, 10) : undefined,
+      page,
+      perPage,
+      limit,
     });
   }
 

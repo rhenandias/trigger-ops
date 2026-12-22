@@ -15,8 +15,9 @@ import {
   DataListToolbar,
   type FilterFieldDefinition,
 } from "@/components/data-list-toolbar";
-import { hasActiveFilters, matchesSearchQuery } from "@/lib/list-filters";
+import { hasActiveFilters } from "@/lib/list-filters";
 import { LoadingState } from "@/components/loading-state";
+import { TablePaginationBar } from "@/components/table-pagination-bar";
 import { toastError, toastSuccess } from "@/components/ui/toast";
 import {
   AlertDialog,
@@ -116,10 +117,20 @@ export function ChannelsPage() {
 
   const [schemas, setSchemas] = useState<ChannelTypeSchema[]>([]);
   const [items, setItems] = useState<NotificationChannelItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [viewMode, setViewMode] = useViewMode("channels", "table");
   const [loading, setLoading] = useState(true);
-  const { search, setSearch, filterValues, setFilterValues } =
-    usePersistedListFilters("channels");
+  const {
+    search,
+    setSearch,
+    filterValues,
+    setFilterValues,
+    page,
+    setPage,
+    perPage,
+    setPerPage,
+  } = usePersistedListFilters("channels");
 
   // Modal do catálogo de canais
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -149,16 +160,32 @@ export function ChannelsPage() {
     testedAt: string;
   } | null>(null);
 
-  const loadData = async () => {
+  const loadSchemas = async () => {
+    try {
+      const schemaList = await api.getChannelTypes();
+      setSchemas(schemaList);
+    } catch {
+      // silencioso
+    }
+  };
+
+  const loadChannels = async () => {
     setLoading(true);
     try {
-      const [schemaList, channelList] = await Promise.all([
-        api.getChannelTypes(),
-        api.listChannels(),
-      ]);
-      setSchemas(schemaList);
-      setItems(channelList);
-      return channelList;
+      const channelRes = await api.listChannels({
+        type: filterValues.type || undefined,
+        status: filterValues.status || undefined,
+        search: search.trim() || undefined,
+        page,
+        perPage,
+      });
+      setItems(channelRes.items);
+      setTotalItems(channelRes.total);
+      setTotalPages(channelRes.totalPages);
+      if (channelRes.page !== page) {
+        setPage(channelRes.page);
+      }
+      return channelRes.items;
     } catch (err) {
       toastError(
         err instanceof Error ? err.message : "Erro ao carregar canais.",
@@ -169,9 +196,22 @@ export function ChannelsPage() {
     }
   };
 
+  const loadData = async () => {
+    const [channelList] = await Promise.all([loadChannels(), loadSchemas()]);
+    return channelList;
+  };
+
   useEffect(() => {
-    loadData();
+    void loadSchemas();
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadChannels();
+    }, 150);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, filterValues, page, perPage]);
 
   const activeSchema = schemas.find((s) => s.type === formType);
 
@@ -206,25 +246,7 @@ export function ChannelsPage() {
     [schemas],
   );
 
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      if (
-        !matchesSearchQuery(
-          search,
-          item.name,
-          item.slug,
-          CHANNEL_TYPE_LABELS[item.type],
-          item.type,
-        )
-      ) {
-        return false;
-      }
-      if (filterValues.type && item.type !== filterValues.type) return false;
-      if (filterValues.status === "ENABLED" && !item.isEnabled) return false;
-      if (filterValues.status === "DISABLED" && item.isEnabled) return false;
-      return true;
-    });
-  }, [items, search, filterValues]);
+  const filteredItems = items;
 
   const isFiltering = Boolean(search.trim() || hasActiveFilters(filterValues));
   const visibleIds = useMemo(
@@ -694,11 +716,7 @@ export function ChannelsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">
-              Canais cadastrados (
-              {filteredItems.length === items.length
-                ? items.length
-                : `${filteredItems.length} de ${items.length}`}
-              )
+              Canais cadastrados ({totalItems.toLocaleString("pt-BR")})
             </CardTitle>
             <CardDescription>
               Clique em um canal para editar parâmetros, rotacionar URLs ou
@@ -846,6 +864,16 @@ export function ChannelsPage() {
                 )}
               </TableBody>
             </Table>
+
+            <TablePaginationBar
+              total={totalItems}
+              page={page}
+              perPage={perPage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
       ) : loading ? (
@@ -958,6 +986,18 @@ export function ChannelsPage() {
             </Card>
           ))}
         </div>
+      )}
+
+      {viewMode !== "table" && filteredItems.length > 0 && (
+        <TablePaginationBar
+          total={totalItems}
+          page={page}
+          perPage={perPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPerPageChange={setPerPage}
+          disabled={loading}
+        />
       )}
 
       {/* Modal Catálogo de Canais */}
