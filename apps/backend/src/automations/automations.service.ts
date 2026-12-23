@@ -111,6 +111,7 @@ export class AutomationsService {
       })),
       artifactsEnabled: Boolean(item.artifactsEnabled),
       artifactsPublicByDefault: Boolean(item.artifactsEnabled && item.artifactsPublicByDefault),
+      autoResolveOnSuccess: Boolean(item.autoResolveOnSuccess),
       attachmentIds: (item.attachments ?? [])
         .filter((a) => Boolean(a.attachment) && Boolean(a.attachmentId))
         .map((a) => a.attachmentId),
@@ -352,6 +353,7 @@ export class AutomationsService {
       artifactsEnabled: dto.artifactsEnabled ?? false,
       artifactsPublicByDefault:
         (dto.artifactsEnabled ?? false) ? (dto.artifactsPublicByDefault ?? false) : false,
+      autoResolveOnSuccess: dto.autoResolveOnSuccess ?? false,
     });
 
     const saved = await this.automationsRepo.save(item);
@@ -450,6 +452,9 @@ export class AutomationsService {
       item.artifactsPublicByDefault = item.artifactsEnabled
         ? dto.artifactsPublicByDefault
         : false;
+    }
+    if (dto.autoResolveOnSuccess !== undefined) {
+      item.autoResolveOnSuccess = dto.autoResolveOnSuccess;
     }
 
     const saved = await this.automationsRepo.save(item);

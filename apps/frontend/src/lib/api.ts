@@ -909,6 +909,7 @@ export interface AutomationItem {
   repositoryBindings?: AutomationRepositoryBinding[]
   artifactsEnabled?: boolean
   artifactsPublicByDefault?: boolean
+  autoResolveOnSuccess?: boolean
   attachmentIds?: string[]
   attachments?: AutomationAttachmentSummary[]
   createdAt: string

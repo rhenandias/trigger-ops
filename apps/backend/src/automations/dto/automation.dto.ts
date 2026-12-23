@@ -223,6 +223,14 @@ export class CreateAutomationDto {
   artifactsPublicByDefault?: boolean;
 
   @ApiPropertyOptional({
+    default: false,
+    description: 'Marca automaticamente execuções concluídas com sucesso como resolvidas',
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoResolveOnSuccess?: boolean;
+
+  @ApiPropertyOptional({
     type: [String],
     description: 'IDs dos anexos persistentes vinculados à automação (disponíveis em Manual, Cron e Webhook)',
   })
@@ -407,6 +415,13 @@ export class UpdateAutomationDto {
   @IsOptional()
   @IsBoolean()
   artifactsPublicByDefault?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Marca automaticamente execuções concluídas com sucesso como resolvidas',
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoResolveOnSuccess?: boolean;
 
   @ApiPropertyOptional({
     type: [String],

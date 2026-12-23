@@ -62,6 +62,7 @@ interface ResolvedExecutionTarget {
   attachments: Attachment[];
   artifactsEnabled: boolean;
   artifactsPublicByDefault: boolean;
+  autoResolveOnSuccess: boolean;
 }
 
 @Processor('automation-executions', { concurrency: 4 })
@@ -419,6 +420,15 @@ export class ExecutionProcessor extends WorkerHost {
       const finishedAt = new Date();
       exec.finishedAt = finishedAt;
       exec.durationMs = finishedAt.getTime() - startedAt.getTime();
+      if (
+        automation.autoResolveOnSuccess &&
+        !exec.isResolved &&
+        (exec.status === ExecutionStatus.SUCCESS || exec.status === ExecutionStatus.SKIPPED)
+      ) {
+        exec.isResolved = true;
+        exec.resolvedAt = finishedAt;
+        exec.resolvedBy = 'automático';
+      }
       exec.rawLogs = logLines.join('\n');
       await this.executionsRepo.save(exec);
 
@@ -585,6 +595,7 @@ export class ExecutionProcessor extends WorkerHost {
         artifactsPublicByDefault: Boolean(
           automation.artifactsEnabled && automation.artifactsPublicByDefault,
         ),
+        autoResolveOnSuccess: Boolean(automation.autoResolveOnSuccess),
       };
     }
 
@@ -656,6 +667,7 @@ export class ExecutionProcessor extends WorkerHost {
       attachments: [],
       artifactsEnabled: Boolean(cfg.artifactsEnabled),
       artifactsPublicByDefault: Boolean(cfg.artifactsEnabled && cfg.artifactsPublicByDefault),
+      autoResolveOnSuccess: false,
     };
   }
 
