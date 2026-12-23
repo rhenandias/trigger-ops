@@ -14,6 +14,7 @@ import { DashboardPage } from '@/pages/dashboard-page'
 import { ExecutionDetailPage } from '@/pages/execution-detail-page'
 import { ExecutionsPage } from '@/pages/executions-page'
 import { LoginPage } from '@/pages/login-page'
+import { PlatformMetricsPage } from '@/pages/platform-metrics-page'
 import { PlaygroundPage } from '@/pages/playground-page'
 import { ProvidersPage } from '@/pages/providers-page'
 import { PublicArtifactPage } from '@/pages/public-artifact-page'
@@ -84,6 +85,7 @@ export function App() {
                   <Route path="automations" element={<AutomationsPage />} />
                   <Route path="playground" element={<PlaygroundPage />} />
                   <Route path="executions" element={<ExecutionsPage />} />
+                  <Route path="executions/metrics" element={<PlatformMetricsPage />} />
                   <Route path="executions/:id" element={<ExecutionDetailPage />} />
                   <Route path="artifacts" element={<ArtifactsPage />} />
                   <Route path="credentials" element={<CredentialsPage />} />

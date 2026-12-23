@@ -10,7 +10,9 @@ import {
   Execution,
   ExecutionArtifact,
   ExecutionAttachment,
+  ExecutionDelivery,
 } from '../database/entities';
+import { ExecutionMetricsService } from './execution-metrics.service';
 import { ExecutionsController } from './executions.controller';
 import { ExecutionsService } from './executions.service';
 
@@ -20,6 +22,7 @@ import { ExecutionsService } from './executions.service';
       Execution,
       ExecutionArtifact,
       ExecutionAttachment,
+      ExecutionDelivery,
       AiProvider,
       Automation,
     ]),
@@ -29,7 +32,7 @@ import { ExecutionsService } from './executions.service';
     AttachmentsModule,
   ],
   controllers: [ExecutionsController],
-  providers: [ExecutionsService],
-  exports: [ExecutionsService],
+  providers: [ExecutionsService, ExecutionMetricsService],
+  exports: [ExecutionsService, ExecutionMetricsService],
 })
 export class ExecutionsModule {}

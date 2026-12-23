@@ -142,7 +142,9 @@ export function AppLayout() {
       item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
     ) ?? NAV_ITEMS[0]
 
-  const isExecutionDetail = /^\/executions\/[^/]+$/.test(location.pathname)
+  const isPlatformMetrics = location.pathname === '/executions/metrics'
+  const isExecutionDetail =
+    !isPlatformMetrics && /^\/executions\/[^/]+$/.test(location.pathname)
   const executionBackNav = useMemo(
     () => resolveBackNavigation(location.state, '/executions', 'Execuções'),
     [location.state],
@@ -267,7 +269,26 @@ export function AppLayout() {
             <Separator orientation="vertical" className="mr-2 h-4" />
             <Breadcrumb>
               <BreadcrumbList>
-                {isExecutionDetail ? (
+                {isPlatformMetrics ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={
+                          <Link
+                            to={executionBackNav.returnPath}
+                            state={executionBackNav.returnState}
+                          />
+                        }
+                      >
+                        {executionBackNav.returnLabel}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>Métricas do Trigger Ops</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : isExecutionDetail ? (
                   <>
                     <BreadcrumbItem>
                       <BreadcrumbLink
