@@ -155,6 +155,9 @@ export class Automation {
   @Column({ name: 'artifacts_public_by_default', default: false })
   artifactsPublicByDefault: boolean;
 
+  @Column({ name: 'auto_resolve_on_success', default: false })
+  autoResolveOnSuccess: boolean;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Check,
+  CheckCheck,
   Clock,
   Copy,
   Eye,
@@ -279,6 +280,7 @@ export function AutomationsPage() {
   >([]);
   const [artifactsEnabled, setArtifactsEnabled] = useState(false);
   const [artifactsPublicByDefault, setArtifactsPublicByDefault] = useState(false);
+  const [autoResolveOnSuccess, setAutoResolveOnSuccess] = useState(false);
   const [credSearch, setCredSearch] = useState("");
   const [credTypeFilter, setCredTypeFilter] = useState<string>("ALL");
   const [channelSearch, setChannelSearch] = useState("");
@@ -710,6 +712,7 @@ export function AutomationsPage() {
     setArtifactsPublicByDefault(
       Boolean(card.artifactsEnabled && card.artifactsPublicByDefault),
     );
+    setAutoResolveOnSuccess(Boolean(card.autoResolveOnSuccess));
     setCronEnabled(Boolean(card.cronEnabled));
     setCronExpression(card.cronExpression || "0 8 * * 1-5");
     setCronTimezone(card.cronTimezone || "America/Sao_Paulo");
@@ -756,6 +759,7 @@ export function AutomationsPage() {
     setRepoSearch("");
     setArtifactsEnabled(false);
     setArtifactsPublicByDefault(false);
+    setAutoResolveOnSuccess(false);
     setCronEnabled(false);
     setCronExpression("0 8 * * 1-5");
     setCronTimezone("America/Sao_Paulo");
@@ -948,6 +952,7 @@ export function AutomationsPage() {
       tagFilters: editing?.tagFilters ?? [],
       artifactsEnabled,
       artifactsPublicByDefault: artifactsEnabled ? artifactsPublicByDefault : false,
+      autoResolveOnSuccess,
       attachmentIds: selectedAttachments.map((a) => a.id),
       cronEnabled,
       cronExpression: cronEnabled ? cronExpression.trim() || null : cronExpression.trim() || null,
@@ -1855,6 +1860,37 @@ export function AutomationsPage() {
                         aria-label="Disponibilizar artefatos gerados publicamente"
                       />
                     </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <CheckCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Resolução de Execuções</span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="space-y-0.5">
+                      <Label
+                        htmlFor="card-auto-resolve-on-success"
+                        className={cn(
+                          "text-sm font-medium leading-none",
+                          canEdit ? "cursor-pointer" : "cursor-not-allowed",
+                        )}
+                      >
+                        Marcar automaticamente como resolvida ao concluir com sucesso
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Execuções finalizadas com status Sucesso são marcadas automaticamente como resolvidas. Falhas e alertas continuam ficando &ldquo;Em aberto&rdquo;.
+                      </p>
+                    </div>
+                    <Switch
+                      id="card-auto-resolve-on-success"
+                      checked={autoResolveOnSuccess}
+                      disabled={!canEdit}
+                      onCheckedChange={setAutoResolveOnSuccess}
+                      aria-label="Marcar automaticamente como resolvida ao concluir com sucesso"
+                    />
                   </div>
                 </div>
               </TabsContent>
