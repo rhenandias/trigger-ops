@@ -10,7 +10,8 @@ export interface CredentialFieldSchema {
     | 'number'
     | 'select'
     | 'switch'
-    | 'credential_select';
+    | 'credential_select'
+    | 'env_vars';
   required: boolean;
   isSecret: boolean;
   placeholder?: string;
@@ -112,6 +113,61 @@ export function normalizeDatadogSite(rawSite: string): string {
     .replace(/^https?:\/\//, '')
     .replace(/\/.*$/, '')
     .replace(/^(api|app)\./, '');
+}
+
+export interface ParsedCustomEnvVar {
+  key: string;
+  value: string;
+}
+
+export function parseCustomEnvText(rawText: string): ParsedCustomEnvVar[] {
+  const result: ParsedCustomEnvVar[] = [];
+  const lines = String(rawText ?? '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || !line.includes('=')) continue;
+    const idx = line.indexOf('=');
+    const key = line
+      .slice(0, idx)
+      .trim()
+      .replace(/^export\s+/, '')
+      .trim();
+    const value = line.slice(idx + 1).trim();
+    if (key) {
+      result.push({ key, value });
+    }
+  }
+  return result;
+}
+
+export function extractUniqueCustomEnvKeys(rawText: string): string[] {
+  return Array.from(new Set(parseCustomEnvText(rawText).map((item) => item.key)));
+}
+
+export function resolveCustomEnvKeys(
+  metadata: Record<string, unknown> | undefined,
+  secretEncrypted?: string | null,
+  decryptSecretJson?: (payload: string) => Record<string, unknown>,
+): string[] {
+  if (secretEncrypted && decryptSecretJson) {
+    try {
+      const secrets = decryptSecretJson(secretEncrypted);
+      const keys = extractUniqueCustomEnvKeys(String(secrets?.envText ?? ''));
+      if (keys.length > 0) return keys;
+    } catch {
+      // fallback para metadata caso não seja possível descriptografar
+    }
+  }
+  if (Array.isArray(metadata?.envKeys)) {
+    return Array.from(
+      new Set(
+        metadata.envKeys
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+  }
+  return [];
 }
 
 export interface CredentialTypeSchema {
@@ -621,8 +677,8 @@ export const CREDENTIAL_TYPE_SCHEMAS: CredentialTypeSchema[] = [
       },
       {
         name: 'envText',
-        label: 'Variáveis (uma por linha: CHAVE=VALOR)',
-        inputType: 'textarea',
+        label: 'Variáveis de Ambiente',
+        inputType: 'env_vars',
         required: true,
         isSecret: true,
         placeholder: 'API_BASE_URL=https://...\nAPI_SECRET=...',

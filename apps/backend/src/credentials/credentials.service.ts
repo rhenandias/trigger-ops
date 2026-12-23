@@ -26,9 +26,11 @@ import {
 } from '../database/entities';
 import {
   CREDENTIAL_TYPE_SCHEMAS,
+  extractUniqueCustomEnvKeys,
   normalizeDatadogSite,
   normalizeGrafanaBaseUrl,
   normalizeN8nBaseUrl,
+  parseCustomEnvText,
   parsePostgresConnectionUri,
 } from './credential-schemas';
 import { CreateCredentialDto, UpdateCredentialDto } from './dto/credential.dto';
@@ -258,7 +260,46 @@ export class CredentialsService {
     return CREDENTIAL_TYPE_SCHEMAS;
   }
 
+  decryptSecretPayload(secretEncrypted: string): Record<string, unknown> {
+    return this.cryptoService.decryptJson<Record<string, unknown>>(secretEncrypted);
+  }
+
   private sanitize(cred: Credential) {
+    let customEnvPayload:
+      | {
+          envKeys: string[];
+          envVars: Array<{ key: string; value: string }>;
+          envText: string;
+        }
+      | undefined;
+
+    if (cred.type === CredentialType.CUSTOM_ENV) {
+      let envText = '';
+      let envVars: Array<{ key: string; value: string }> = [];
+      let envKeys: string[] = [];
+
+      if (cred.secretEncrypted) {
+        try {
+          const secrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+            cred.secretEncrypted,
+          );
+          envText = String(secrets?.envText ?? '');
+          envVars = parseCustomEnvText(envText);
+          envKeys = Array.from(new Set(envVars.map((item) => item.key)));
+        } catch {
+          envKeys = Array.isArray(cred.metadata?.envKeys)
+            ? cred.metadata.envKeys.map((k) => String(k ?? '').trim()).filter(Boolean)
+            : [];
+        }
+      }
+
+      customEnvPayload = {
+        envKeys,
+        envVars,
+        envText,
+      };
+    }
+
     return {
       id: cred.id,
       slug: cred.slug,
@@ -266,6 +307,7 @@ export class CredentialsService {
       type: cred.type,
       tags: cred.tags,
       metadata: cred.metadata,
+      ...(customEnvPayload ?? {}),
       lastTestedAt: cred.lastTestedAt,
       lastTestStatus: cred.lastTestStatus,
       createdAt: cred.createdAt,
@@ -345,6 +387,20 @@ export class CredentialsService {
     rawMetadata: Record<string, unknown>,
     secrets: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
+    if (type === CredentialType.CUSTOM_ENV) {
+      const rawEnvText = String(secrets.envText ?? '');
+      const envKeys = extractUniqueCustomEnvKeys(rawEnvText);
+      if (envKeys.length === 0) {
+        throw new BadRequestException(
+          'Informe ao menos uma variável de ambiente válida no formato CHAVE=VALOR.',
+        );
+      }
+      return {
+        ...rawMetadata,
+        envKeys,
+      };
+    }
+
     if (type !== CredentialType.POSTGRESQL) {
       return rawMetadata;
     }
@@ -873,6 +929,18 @@ export class CredentialsService {
             orgRes.status === 401
               ? `HTTP 401 em ${orgUrl} — Service Account Token inválido, revogado ou expirado.${snippet ? ` (${snippet})` : ''}`
               : `HTTP ${orgRes.status} em ${orgUrl}${snippet ? `: ${snippet}` : ''}`;
+        }
+      } else if (cred.type === CredentialType.CUSTOM_ENV) {
+        const secrets = this.cryptoService.decryptJson<Record<string, unknown>>(
+          cred.secretEncrypted,
+        );
+        const envKeys = extractUniqueCustomEnvKeys(String(secrets?.envText ?? ''));
+        if (envKeys.length === 0) {
+          ok = false;
+          message = 'Nenhuma variável válida (CHAVE=VALOR) encontrada nesta credencial.';
+        } else {
+          ok = true;
+          message = `${envKeys.length} variável(is) de ambiente validada(s) para injeção: ${envKeys.join(', ')}.`;
         }
       } else {
         ok = true;
@@ -1599,17 +1667,10 @@ export class CredentialsService {
             env.GRAFANA_INSECURE_TLS = 'true';
           }
         } else if (cred.type === CredentialType.CUSTOM_ENV) {
-          const lines = String(secrets.envText || '').split(/\r?\n/);
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line || line.startsWith('#') || !line.includes('=')) continue;
-            const idx = line.indexOf('=');
-            const key = line.slice(0, idx).trim();
-            const val = line.slice(idx + 1).trim();
-            if (key) {
-              env[key] = val;
-              if (val.length >= 4) secretsToRedact.push(val);
-            }
+          const parsedVars = parseCustomEnvText(String(secrets.envText || ''));
+          for (const { key, value: val } of parsedVars) {
+            env[key] = val;
+            if (val.length >= 4) secretsToRedact.push(val);
           }
         }
       }

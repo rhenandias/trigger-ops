@@ -698,6 +698,7 @@ export interface CredentialFieldSchema {
     | 'select'
     | 'switch'
     | 'credential_select'
+    | 'env_vars'
   required: boolean
   isSecret: boolean
   placeholder?: string
@@ -716,6 +717,31 @@ export interface CredentialTypeSchema {
   fields: CredentialFieldSchema[]
 }
 
+export interface CustomEnvVarItem {
+  key: string
+  value: string
+}
+
+export function parseEnvTextToRows(rawText: string): CustomEnvVarItem[] {
+  const result: CustomEnvVarItem[] = []
+  const lines = String(rawText ?? '').split(/\r?\n/)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || !line.includes('=')) continue
+    const idx = line.indexOf('=')
+    const key = line
+      .slice(0, idx)
+      .trim()
+      .replace(/^export\s+/, '')
+      .trim()
+    const value = line.slice(idx + 1).trim()
+    if (key) {
+      result.push({ key, value })
+    }
+  }
+  return result
+}
+
 export interface CredentialItem {
   id: string
   slug: string
@@ -723,10 +749,25 @@ export interface CredentialItem {
   type: CredentialType
   tags: string[]
   metadata: Record<string, unknown>
+  envKeys?: string[]
+  envVars?: CustomEnvVarItem[]
+  envText?: string
   lastTestedAt: string | null
   lastTestStatus: 'UNTESTED' | 'OK' | 'ERROR'
   createdAt: string
   updatedAt: string
+}
+
+export function getCredentialEnvKeys(cred: Pick<CredentialItem, 'type' | 'envKeys' | 'metadata'>): string[] {
+  if (cred.type !== 'CUSTOM_ENV') return []
+  if (Array.isArray(cred.envKeys) && cred.envKeys.length > 0) {
+    return cred.envKeys
+  }
+  const metaKeys = cred.metadata?.envKeys
+  if (Array.isArray(metaKeys)) {
+    return metaKeys.map((k) => String(k ?? '').trim()).filter(Boolean)
+  }
+  return []
 }
 
 export interface ChannelFieldSchema {

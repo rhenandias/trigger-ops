@@ -7,6 +7,7 @@ import {
   normalizeDatadogSite,
   normalizeGrafanaBaseUrl,
   normalizeN8nBaseUrl,
+  resolveCustomEnvKeys,
 } from '../credentials/credential-schemas';
 import {
   CodeRepository,
@@ -69,7 +70,10 @@ export function renderTemplateVars(template: string, vars: Record<string, unknow
   });
 }
 
-export function buildCredentialsPromptContext(credentials: Credential[]): string {
+export function buildCredentialsPromptContext(
+  credentials: Credential[],
+  decryptSecretJson?: (payload: string) => Record<string, unknown>,
+): string {
   if (credentials.length === 0) return '';
 
   const lines: string[] = [
@@ -192,6 +196,21 @@ export function buildCredentialsPromptContext(credentials: Credential[]): string
       lines.push(
         `  - Variáveis \`GRAFANA_URL\` e \`GRAFANA_TOKEN\` já configuradas. Para consultar dashboards, alertas ou executar queries nos Data Sources conectados (Prometheus, Loki, SQL, etc.) use \`${curlCmd} -H "Authorization: Bearer $GRAFANA_TOKEN" "$GRAFANA_URL/api/..."\` (ex.: \`/api/datasources\`, \`/api/ds/query\`, \`/api/alertmanager/grafana/api/v2/alerts\`, \`/api/search\`).`,
       );
+    } else if (cred.type === CredentialType.CUSTOM_ENV) {
+      const envKeys = resolveCustomEnvKeys(
+        cred.metadata,
+        cred.secretEncrypted,
+        decryptSecretJson,
+      );
+      lines.push(`- **${cred.name}** (tipo: CUSTOM_ENV, slug: \`${cred.slug}\`)`);
+      if (envKeys.length > 0) {
+        const formattedKeys = envKeys.map((k) => `\`${k}\``).join(', ');
+        lines.push(
+          `  - Variáveis ${formattedKeys} já carregadas no ambiente do processo (acesse via \`$${envKeys[0]}\`, etc.; nunca imprima valores sensíveis na resposta).`,
+        );
+      } else {
+        lines.push('  - Variáveis de ambiente customizadas já carregadas no processo.');
+      }
     } else {
       lines.push(`- **${cred.name}** (tipo: ${cred.type}, slug: \`${cred.slug}\`)`);
       lines.push('  - Variáveis de ambiente customizadas já carregadas no processo.');
@@ -287,6 +306,7 @@ export function buildCredentialTemplateVars(
   channels: NotificationChannel[] = [],
   baseVars: Record<string, unknown> = {},
   repositories: PromptRepositoryContext[] = [],
+  decryptSecretJson?: (payload: string) => Record<string, unknown>,
 ): Record<string, unknown> {
   const vars: Record<string, unknown> = { ...baseVars };
   for (const cred of credentials) {
@@ -308,6 +328,19 @@ export function buildCredentialTemplateVars(
       vars[`cred.${cred.slug}.host`] = host;
       vars[`cred.${cred.slug}.database`] = database;
       vars[`cred.${cred.slug}.service`] = cred.slug;
+    } else if (cred.type === CredentialType.CUSTOM_ENV) {
+      const envKeys = resolveCustomEnvKeys(
+        cred.metadata,
+        cred.secretEncrypted,
+        decryptSecretJson,
+      );
+      vars[`cred.${cred.slug}`] =
+        envKeys.length > 0
+          ? `${cred.name} (CUSTOM_ENV, slug: ${cred.slug}, variáveis: ${envKeys.join(', ')})`
+          : `${cred.name} (${cred.type}, slug: ${cred.slug})`;
+      if (envKeys.length > 0) {
+        vars[`cred.${cred.slug}.keys`] = envKeys.join(', ');
+      }
     } else {
       vars[`cred.${cred.slug}`] = `${cred.name} (${cred.type}, slug: ${cred.slug})`;
     }
@@ -483,6 +516,7 @@ export function composeFinalPrompt(params: {
   artifactExtensions?: ArtifactExtensionRule[];
   artifactMaxSizeMb?: number;
   extraVars?: Record<string, unknown>;
+  decryptSecretJson?: (payload: string) => Record<string, unknown>;
 }): { finalPrompt: string; credentialsContext: string } {
   const {
     envelopeTemplate,
@@ -499,6 +533,7 @@ export function composeFinalPrompt(params: {
     artifactExtensions,
     artifactMaxSizeMb,
     extraVars = {},
+    decryptSecretJson,
   } = params;
 
   const baseVars = buildCredentialTemplateVars(
@@ -510,10 +545,11 @@ export function composeFinalPrompt(params: {
       'automation.slug': automationSlug,
     },
     repositories,
+    decryptSecretJson,
   );
 
   const renderedUserPrompt = renderTemplateVars(userPrompt, baseVars).trim();
-  const credsBlock = buildCredentialsPromptContext(credentials);
+  const credsBlock = buildCredentialsPromptContext(credentials, decryptSecretJson);
   const reposBlock = buildRepositoriesPromptContext(repositories);
   const attachmentsBlock = buildAttachmentsPromptContext(attachments);
   const channelsBlock = buildChannelsPromptContext(channels);
