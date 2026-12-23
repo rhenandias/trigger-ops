@@ -1731,46 +1731,30 @@ export function PlaygroundPage() {
                     <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-md border bg-background/50 p-2.5">
                       {filteredCredentials.map((cred) => {
                         const checked = draft.credentialIds.includes(cred.id)
-                        const envKeys = getCredentialEnvKeys(cred)
                         return (
                           <label
                             key={cred.id}
-                            className="flex cursor-pointer flex-col gap-1 rounded px-1.5 py-1 text-sm hover:bg-muted/50"
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/50"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <Checkbox
-                                  checked={checked}
-                                  disabled={!canExecute}
-                                  onCheckedChange={(val) => {
-                                    const next = val
-                                      ? Array.from(new Set([...draft.credentialIds, cred.id]))
-                                      : draft.credentialIds.filter((id) => id !== cred.id)
-                                    updateDraft('credentialIds', next)
-                                  }}
-                                />
-                                <span className="font-medium">{cred.name}</span>
-                                <Badge variant="outline" className="text-[10px]">
-                                  {cred.type}
-                                </Badge>
-                              </div>
-                              <span className="font-mono text-xs text-muted-foreground">
-                                {cred.slug}
-                              </span>
+                            <div className="flex items-center gap-2">
+                              <Checkbox
+                                checked={checked}
+                                disabled={!canExecute}
+                                onCheckedChange={(val) => {
+                                  const next = val
+                                    ? Array.from(new Set([...draft.credentialIds, cred.id]))
+                                    : draft.credentialIds.filter((id) => id !== cred.id)
+                                  updateDraft('credentialIds', next)
+                                }}
+                              />
+                              <span className="font-medium">{cred.name}</span>
+                              <Badge variant="outline" className="text-[10px]">
+                                {cred.type}
+                              </Badge>
                             </div>
-                            {envKeys.length > 0 && (
-                              <div className="flex flex-wrap gap-1 pl-6">
-                                {envKeys.map((envKey) => (
-                                  <Badge
-                                    key={envKey}
-                                    variant="secondary"
-                                    className="px-1.5 py-0 font-mono text-[10px] font-normal"
-                                  >
-                                    ${envKey}
-                                  </Badge>
-                                ))}
-                              </div>
-                            )}
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {cred.slug}
+                            </span>
                           </label>
                         )
                       })}
