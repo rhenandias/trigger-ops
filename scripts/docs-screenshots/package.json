@@ -1,0 +1,13 @@
+{
+  "name": "@trigger-ops/docs-screenshots",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs",
+    "list": "node capture.mjs --list"
+  },
+  "dependencies": {
+    "playwright-core": "^1.55.0"
+  }
+}
