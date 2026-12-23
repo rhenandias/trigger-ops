@@ -30,6 +30,7 @@ import { AddArtifactContainerStorage1700000000014 } from './database/migrations/
 import { AddAttachments1700000000015 } from './database/migrations/1700000000015-AddAttachments';
 import { AddExecutionResolution1700000000016 } from './database/migrations/1700000000016-AddExecutionResolution';
 import { AddWebhookAutoResolveSkipped1700000000017 } from './database/migrations/1700000000017-AddWebhookAutoResolveSkipped';
+import { AddAutoResolveOnSuccess1700000000018 } from './database/migrations/1700000000018-AddAutoResolveOnSuccess';
 import { ExecutionsModule } from './executions/executions.module';
 import { HealthModule } from './health/health.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -72,6 +73,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
           AddAttachments1700000000015,
           AddExecutionResolution1700000000016,
           AddWebhookAutoResolveSkipped1700000000017,
+          AddAutoResolveOnSuccess1700000000018,
         ],
         migrationsRun: true,
         synchronize: false,
