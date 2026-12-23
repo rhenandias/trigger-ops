@@ -136,6 +136,285 @@ export interface CodeRepositoryListResponse extends PaginatedResponse<CodeReposi
 
 export type MetricsBranchScope = 'default' | 'all'
 export type MetricsTimelineGranularity = 'day' | 'week' | 'month'
+export type PlatformMetricsSourceScope = 'all' | 'automations' | 'playground' | string
+
+export interface PlatformTimelinePoint {
+  date: string
+  label: string
+  executions: number
+  successCount: number
+  alertCount: number
+  failedCount: number
+  otherCount: number
+  openCount: number
+  resolvedCount: number
+  artifactsCount: number
+  executionsWithArtifacts: number
+}
+
+export interface PlatformHourBucket {
+  hour: number
+  label: string
+  executions: number
+  automatedCount: number
+  manualCount: number
+  failedOrAlertCount: number
+  artifactsCount: number
+}
+
+export interface PlatformWeekdayBucket {
+  day: number
+  shortLabel: string
+  fullLabel: string
+  isWeekend: boolean
+  executions: number
+  automatedCount: number
+  manualCount: number
+  failedOrAlertCount: number
+  artifactsCount: number
+}
+
+export interface PlatformPunchcardCell {
+  day: number
+  hour: number
+  executions: number
+}
+
+export interface PlatformCalendarDay {
+  date: string
+  weekday: number
+  executions: number
+  artifactsCount: number
+  automationsCount: number
+  openCount: number
+  failedOrAlertCount: number
+}
+
+export interface PlatformActivityCalendar {
+  startDate: string
+  endDate: string
+  totalDays: number
+  activeDays: number
+  maxDailyExecutions: number
+  longestStreakDays: number
+  currentStreakDays: number
+  cappedToYear: boolean
+  days: PlatformCalendarDay[]
+}
+
+export interface PlatformModelMetric {
+  key: string
+  model: string
+  isDefaultAlias: boolean
+  providerSlug: string
+  providerName: string
+  driver: string | null
+  executions: number
+  aiSharePct: number
+  totalSharePct: number
+  successCount: number
+  alertCount: number
+  failedCount: number
+  otherCount: number
+  successRatePct: number
+  avgDurationMs: number | null
+  artifactsCount: number
+  executionsWithArtifactsCount: number
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  executionsWithTokenData: number
+  automationsCount: number
+  lastUsedAt: string
+}
+
+export interface PlatformProviderMetric {
+  key: string
+  providerSlug: string | null
+  providerName: string
+  driver: string | null
+  isScriptOnly: boolean
+  executions: number
+  sharePct: number
+  modelsCount: number
+  successCount: number
+  alertCount: number
+  failedCount: number
+  avgDurationMs: number | null
+  artifactsCount: number
+  totalTokens: number
+}
+
+export interface PlatformAutomationMetric {
+  id: string
+  name: string
+  slug: string
+  category: string
+  executionMode: ExecutionMode
+  isEnabled: boolean
+  isPlayground: boolean
+  isDeleted: boolean
+  cronEnabled: boolean
+  cronExpression: string | null
+  webhookEnabled: boolean
+  allowManual: boolean
+  artifactsEnabled: boolean
+  configuredModel: string | null
+  configuredProviderName: string | null
+  configuredDriver: string | null
+  executions: number
+  sharePct: number
+  successCount: number
+  alertCount: number
+  failedCount: number
+  otherCount: number
+  skippedCount: number
+  successRatePct: number
+  openCount: number
+  openCriticalCount: number
+  resolvedCount: number
+  resolutionRatePct: number
+  artifactsCount: number
+  executionsWithArtifactsCount: number
+  artifactGenerationRatePct: number
+  avgDurationMs: number | null
+  firstExecutionAt: string | null
+  lastExecutionAt: string | null
+}
+
+export interface PlatformTriggerMetric {
+  triggerType: 'MANUAL' | 'CRON' | 'WEBHOOK' | 'API' | 'PLAYGROUND'
+  label: string
+  isAutomated: boolean
+  executions: number
+  sharePct: number
+  successCount: number
+  alertCount: number
+  failedCount: number
+  openCount: number
+  artifactsCount: number
+}
+
+export interface PlatformArtifactExtensionMetric {
+  extension: string
+  executionsCount: number
+  artifactsCount: number
+  sharePct: number
+  publicCount: number
+  totalBytes: number
+}
+
+export interface PlatformDiagnosticItem {
+  id: string
+  severity: 'critical' | 'warning' | 'info' | 'positive'
+  category: 'attention' | 'reliability' | 'unused' | 'artifacts' | 'automation' | 'notifications'
+  title: string
+  description: string
+  count: number
+  affectedNames: string[]
+  actionTarget?: 'executions_open' | 'automations' | 'artifacts' | 'channels'
+}
+
+export interface PlatformMetricsResponse {
+  scope: {
+    days: number | null
+    since: string | null
+    sourceScope: string
+    timezone: string
+    excludeSkipped: boolean
+    generatedAt: string
+    automations: Array<{
+      id: string
+      name: string
+      slug: string
+      category: string
+      isEnabled: boolean
+    }>
+  }
+  summary: {
+    totalExecutions: number
+    observedSkippedExecutions: number
+    inProgressCount: number
+    successCount: number
+    alertCount: number
+    failedCount: number
+    canceledCount: number
+    skippedCount: number
+    successRatePct: number
+    openExecutionsCount: number
+    openCriticalCount: number
+    openAlertCount: number
+    openFailedCount: number
+    openSuccessCount: number
+    openOtherCount: number
+    resolvedExecutionsCount: number
+    resolutionRatePct: number
+    criticalResolutionRatePct: number
+    avgTimeToResolveMs: number | null
+    oldestOpenAt: string | null
+    oldestCriticalOpenAt: string | null
+    totalCatalogAutomationsCount: number
+    enabledCatalogAutomationsCount: number
+    executedAutomationsCount: number
+    unusedEnabledAutomationsCount: number
+    playgroundExecutionsCount: number
+    automatedExecutionsCount: number
+    automatedSharePct: number
+    aiExecutionsCount: number
+    scriptOnlyExecutionsCount: number
+    distinctModelsCount: number
+    distinctProvidersCount: number
+    topModel: { model: string; providerName: string; executions: number; sharePct: number } | null
+    topAutomation: { id: string; name: string; executions: number; sharePct: number } | null
+    totalArtifactsCount: number
+    publicArtifactsCount: number
+    privateArtifactsCount: number
+    totalArtifactBytes: number
+    executionsWithArtifactsCount: number
+    executionsWithArtifactsPct: number
+    automationsWithArtifactsCount: number
+    automationsArtifactsEnabledCount: number
+    playgroundGeneratedArtifacts: boolean
+    avgArtifactsPerGeneratingExecution: number
+    totalTokens: number
+    executionsWithTokenData: number
+    avgDurationMs: number | null
+    medianDurationMs: number | null
+    p90DurationMs: number | null
+    activeDays: number
+    avgExecutionsPerActiveDay: number
+    weekendExecutionsCount: number
+    weekendExecutionsPct: number
+    businessHoursExecutionsCount: number
+    businessHoursExecutionsPct: number
+    peakHour: { hour: number; label: string; executions: number } | null
+    peakWeekday: { day: number; label: string; executions: number } | null
+    deliveries: {
+      total: number
+      sent: number
+      failed: number
+      pending: number
+      skipped: number
+    }
+  }
+  timeline: {
+    granularity: MetricsTimelineGranularity
+    points: PlatformTimelinePoint[]
+  }
+  byHour: PlatformHourBucket[]
+  byWeekday: PlatformWeekdayBucket[]
+  punchcard: {
+    maxCellExecutions: number
+    cells: PlatformPunchcardCell[]
+  }
+  activityCalendar: PlatformActivityCalendar
+  models: PlatformModelMetric[]
+  providers: PlatformProviderMetric[]
+  automations: PlatformAutomationMetric[]
+  triggers: PlatformTriggerMetric[]
+  artifactExtensions: PlatformArtifactExtensionMetric[]
+  diagnostics: PlatformDiagnosticItem[]
+}
 
 export interface RepositoryTimelinePoint {
   date: string
@@ -419,6 +698,7 @@ export interface CredentialFieldSchema {
     | 'select'
     | 'switch'
     | 'credential_select'
+    | 'env_vars'
   required: boolean
   isSecret: boolean
   placeholder?: string
@@ -437,6 +717,31 @@ export interface CredentialTypeSchema {
   fields: CredentialFieldSchema[]
 }
 
+export interface CustomEnvVarItem {
+  key: string
+  value: string
+}
+
+export function parseEnvTextToRows(rawText: string): CustomEnvVarItem[] {
+  const result: CustomEnvVarItem[] = []
+  const lines = String(rawText ?? '').split(/\r?\n/)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || !line.includes('=')) continue
+    const idx = line.indexOf('=')
+    const key = line
+      .slice(0, idx)
+      .trim()
+      .replace(/^export\s+/, '')
+      .trim()
+    const value = line.slice(idx + 1).trim()
+    if (key) {
+      result.push({ key, value })
+    }
+  }
+  return result
+}
+
 export interface CredentialItem {
   id: string
   slug: string
@@ -444,10 +749,25 @@ export interface CredentialItem {
   type: CredentialType
   tags: string[]
   metadata: Record<string, unknown>
+  envKeys?: string[]
+  envVars?: CustomEnvVarItem[]
+  envText?: string
   lastTestedAt: string | null
   lastTestStatus: 'UNTESTED' | 'OK' | 'ERROR'
   createdAt: string
   updatedAt: string
+}
+
+export function getCredentialEnvKeys(cred: Pick<CredentialItem, 'type' | 'envKeys' | 'metadata'>): string[] {
+  if (cred.type !== 'CUSTOM_ENV') return []
+  if (Array.isArray(cred.envKeys) && cred.envKeys.length > 0) {
+    return cred.envKeys
+  }
+  const metaKeys = cred.metadata?.envKeys
+  if (Array.isArray(metaKeys)) {
+    return metaKeys.map((k) => String(k ?? '').trim()).filter(Boolean)
+  }
+  return []
 }
 
 export interface ChannelFieldSchema {
@@ -1222,6 +1542,24 @@ export const api = {
     if (filters.limit && !filters.perPage) params.set('limit', String(filters.limit))
     const qs = params.toString()
     return request<PaginatedResponse<ExecutionSummary>>(qs ? `/executions?${qs}` : '/executions')
+  },
+  getPlatformMetrics: (params?: {
+    days?: number
+    sourceScope?: PlatformMetricsSourceScope
+    timezone?: string
+    excludeSkipped?: boolean
+  }) => {
+    const search = new URLSearchParams()
+    if (params?.days !== undefined) search.set('days', String(params.days))
+    if (params?.sourceScope) search.set('sourceScope', params.sourceScope)
+    if (params?.timezone) search.set('timezone', params.timezone)
+    if (params?.excludeSkipped !== undefined) {
+      search.set('excludeSkipped', params.excludeSkipped ? 'true' : 'false')
+    }
+    const qs = search.toString()
+    return request<PlatformMetricsResponse>(
+      qs ? `/executions/metrics?${qs}` : '/executions/metrics',
+    )
   },
   getExecution: (id: string) => request<ExecutionDetail>(`/executions/${id}`),
   rerunExecution: (id: string) =>

@@ -362,6 +362,7 @@ export class ExecutionProcessor extends WorkerHost {
           artifactExtensions: artifactsCfg?.extensions,
           artifactMaxSizeMb: artifactsCfg?.maxFileSizeMb,
           extraVars,
+          decryptSecretJson: (payload) => this.credentialsService.decryptSecretPayload(payload),
         });
         const model = automation.aiModel || automation.aiProvider.defaultModel;
         const driver = this.aiProvidersService.getDriver(automation.aiProvider.driver);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Clock,
   FileText,
@@ -290,6 +291,12 @@ export function ExecutionsPage() {
     })
   }
 
+  const openPlatformMetrics = () => {
+    navigate('/executions/metrics', {
+      state: buildDetailNavState('/executions', 'Execuções'),
+    })
+  }
+
   useEffect(() => {
     const timer = setTimeout(() => {
       void load()
@@ -309,8 +316,17 @@ export function ExecutionsPage() {
             Histórico completo de execuções manuais, via API, cron e webhooks.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={openPlatformMetrics}
+            title="Abrir tela analítica com métricas de modelos, automações, artefatos, pendências e horários do Trigger Ops"
+          >
+            <BarChart3 className="mr-1.5 size-4 text-teal-600 dark:text-teal-400" />
+            Métricas
+          </Button>
           <Button variant="outline" size="sm" onClick={load} disabled={loading}>
             <RefreshCw className={`mr-2 size-4 ${loading ? 'animate-spin' : ''}`} />
             Atualizar

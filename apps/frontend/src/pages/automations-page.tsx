@@ -107,6 +107,7 @@ import { useRowSelection } from "@/hooks/use-row-selection";
 import { isApiDriver } from "@/lib/ai-provider-catalog";
 import {
   api,
+  getCredentialEnvKeys,
   type AttachmentItem,
   type AutomationItem,
   type AiProviderItem,
@@ -624,11 +625,15 @@ export function AutomationsPage() {
       const typeLabel = (
         CREDENTIAL_CATEGORY_LABELS[c.type] || c.type
       ).toLowerCase();
+      const envKeysMatch = getCredentialEnvKeys(c).some((k) =>
+        k.toLowerCase().includes(q),
+      );
       return (
         c.name.toLowerCase().includes(q) ||
         c.slug.toLowerCase().includes(q) ||
         c.type.toLowerCase().includes(q) ||
-        typeLabel.includes(q)
+        typeLabel.includes(q) ||
+        envKeysMatch
       );
     });
   }, [credentials, credSearch, credTypeFilter]);
@@ -2272,29 +2277,47 @@ export function AutomationsPage() {
                     </div>
                   ) : (
                     <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-md border bg-background/50 p-2.5">
-                      {filteredCredentials.map((cred) => (
-                        <label
-                          key={cred.id}
-                          className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/50"
-                        >
-                          <div className="flex items-center gap-2">
-                            <Checkbox
-                              checked={selectedCredIds.includes(cred.id)}
-                              onCheckedChange={(checked) =>
-                                toggleCredSelection(cred.id, Boolean(checked))
-                              }
-                              disabled={!canEdit}
-                            />
-                            <span className="font-medium">{cred.name}</span>
-                            <Badge variant="outline" className="text-[10px]">
-                              {cred.type}
-                            </Badge>
-                          </div>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {cred.slug}
-                          </span>
-                        </label>
-                      ))}
+                      {filteredCredentials.map((cred) => {
+                        const envKeys = getCredentialEnvKeys(cred);
+                        return (
+                          <label
+                            key={cred.id}
+                            className="flex cursor-pointer flex-col gap-1 rounded px-1.5 py-1 text-sm hover:bg-muted/50"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <Checkbox
+                                  checked={selectedCredIds.includes(cred.id)}
+                                  onCheckedChange={(checked) =>
+                                    toggleCredSelection(cred.id, Boolean(checked))
+                                  }
+                                  disabled={!canEdit}
+                                />
+                                <span className="font-medium">{cred.name}</span>
+                                <Badge variant="outline" className="text-[10px]">
+                                  {cred.type}
+                                </Badge>
+                              </div>
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {cred.slug}
+                              </span>
+                            </div>
+                            {envKeys.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pl-6">
+                                {envKeys.map((envKey) => (
+                                  <Badge
+                                    key={envKey}
+                                    variant="secondary"
+                                    className="px-1.5 py-0 font-mono text-[10px] font-normal"
+                                  >
+                                    ${envKey}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

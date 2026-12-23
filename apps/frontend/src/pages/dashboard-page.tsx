@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
+  BarChart3,
   Bot,
   ExternalLink,
   FileCode2,
@@ -86,6 +87,8 @@ export function DashboardPage() {
   const [channelsCount, setChannelsCount] = useState(0)
   const [artifactsCount, setArtifactsCount] = useState(0)
   const [publicArtifactsCount, setPublicArtifactsCount] = useState(0)
+  const [openAttentionCount, setOpenAttentionCount] = useState(0)
+  const [resolvedExecsCount, setResolvedExecsCount] = useState(0)
   const [recentExecs, setRecentExecs] = useState<ExecutionSummary[]>([])
   const [execsTotal, setExecsTotal] = useState(0)
   const [execsTotalPages, setExecsTotalPages] = useState(1)
@@ -125,6 +128,8 @@ export function DashboardPage() {
         activeChannels,
         allArtifacts,
         publicArtifacts,
+        openExecsRes,
+        resolvedExecsRes,
       ] = await Promise.all([
         api.listAutomations({ status: 'ENABLED', perPage: 1 }).catch(() => ({ total: 0 })),
         api.listCredentials({ perPage: 1 }).catch(() => ({ total: 0 })),
@@ -140,6 +145,20 @@ export function DashboardPage() {
         api.listChannels({ status: 'ENABLED', perPage: 1 }).catch(() => ({ total: 0 })),
         api.listArtifacts({ perPage: 1 }).catch(() => ({ total: 0 })),
         api.listArtifacts({ isPublic: 'true', perPage: 1 }).catch(() => ({ total: 0 })),
+        api
+          .listExecutions({
+            status: DEFAULT_EXECUTION_STATUSES,
+            isResolved: 'false',
+            perPage: 1,
+          })
+          .catch(() => ({ total: 0 })),
+        api
+          .listExecutions({
+            status: DEFAULT_EXECUTION_STATUSES,
+            isResolved: 'true',
+            perPage: 1,
+          })
+          .catch(() => ({ total: 0 })),
       ])
       setAutomationsCount(activeAutomations.total)
       setCredsCount(creds.total)
@@ -149,6 +168,8 @@ export function DashboardPage() {
       setChannelsCount(activeChannels.total)
       setArtifactsCount(allArtifacts.total)
       setPublicArtifactsCount(publicArtifacts.total)
+      setOpenAttentionCount(openExecsRes.total)
+      setResolvedExecsCount(resolvedExecsRes.total)
     } finally {
       setLoadingStats(false)
     }
@@ -374,6 +395,35 @@ export function DashboardPage() {
               {artifactsCount > 0
                 ? `${publicArtifactsCount} público(s) · ${artifactsCount - publicArtifactsCount} privado(s)`
                 : 'Documentos Markdown gerados'}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card
+          className="cursor-pointer transition-colors hover:bg-muted/30"
+          onClick={() =>
+            navigate('/executions/metrics', {
+              state: buildDetailNavState('/', 'Dashboard'),
+            })
+          }
+        >
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium">Métricas do Sistema</CardTitle>
+            <BarChart3 className="size-4 text-teal-600 dark:text-teal-400" />
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <Skeleton className="h-7 w-24" />
+            ) : (
+              <div className="flex items-baseline gap-1.5 tabular-nums">
+                <span className="text-2xl font-semibold">
+                  {openAttentionCount.toLocaleString('pt-BR')}
+                </span>
+                <span className="text-xs text-muted-foreground">em aberto</span>
+              </div>
+            )}
+            <p className="mt-1 text-xs text-muted-foreground">
+              {resolvedExecsCount.toLocaleString('pt-BR')} resolvida(s) · Modelos, horários e fluxos
             </p>
           </CardContent>
         </Card>

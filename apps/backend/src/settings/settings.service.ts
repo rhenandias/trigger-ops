@@ -20,6 +20,7 @@ import {
   DEFAULT_PERSIST_EXECUTION_ATTACHMENTS,
   inferAttachmentExtensionDefaults,
 } from '../attachments/attachment-formats.util';
+import { CryptoService } from '../crypto/crypto.service';
 import {
   AppSetting,
   Attachment,
@@ -108,6 +109,7 @@ export class SettingsService {
     private readonly codeReposRepo: Repository<CodeRepository>,
     @InjectRepository(Attachment)
     private readonly attachmentsRepo: Repository<Attachment>,
+    private readonly cryptoService: CryptoService,
   ) {}
 
   async getPromptTemplateConfig() {
@@ -661,6 +663,8 @@ export class SettingsService {
       artifactsPublicByDefault: Boolean(input.artifactsEnabled && input.artifactsPublicByDefault),
       artifactExtensions: artifactsCfg?.extensions,
       artifactMaxSizeMb: artifactsCfg?.maxFileSizeMb,
+      decryptSecretJson: (payload) =>
+        this.cryptoService.decryptJson<Record<string, unknown>>(payload),
     });
 
     return {

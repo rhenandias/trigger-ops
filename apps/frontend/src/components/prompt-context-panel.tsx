@@ -16,14 +16,15 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import type {
-  AttachmentItem,
-  CodeRepositoryItem,
-  CredentialItem,
-  ExecutionMode,
-  NotificationChannelItem,
-  RepositoryAccessMode,
-  RepositoryPermission,
+import {
+  getCredentialEnvKeys,
+  type AttachmentItem,
+  type CodeRepositoryItem,
+  type CredentialItem,
+  type ExecutionMode,
+  type NotificationChannelItem,
+  type RepositoryAccessMode,
+  type RepositoryPermission,
 } from '@/lib/api'
 
 export interface LinkedRepositoryResource {
@@ -103,6 +104,10 @@ function getCredentialToken(cred: CredentialItem, mode: ExecutionMode): string {
     if (cred.type === 'N8N') return '$N8N_URL'
     if (cred.type === 'DATADOG') return '$DD_API_URL'
     if (cred.type === 'GRAFANA') return '$GRAFANA_URL'
+    if (cred.type === 'CUSTOM_ENV') {
+      const envKeys = getCredentialEnvKeys(cred)
+      if (envKeys.length > 0) return `$${envKeys[0]}`
+    }
     return `$TRG_RUN_DIR`
   }
   return `{{cred.${cred.slug}}}`
@@ -213,6 +218,62 @@ export function PromptContextPanel({
             <div className="space-y-1.5">
               {linkedCredentials.map((cred) => {
                 const token = getCredentialToken(cred, mode)
+                const envKeys = getCredentialEnvKeys(cred)
+
+                if (cred.type === 'CUSTOM_ENV' && envKeys.length > 0) {
+                  return (
+                    <div
+                      key={cred.id}
+                      className="space-y-1.5 rounded-md border bg-background px-2 py-1.5"
+                    >
+                      <button
+                        type="button"
+                        draggable={!disabled}
+                        disabled={disabled}
+                        onDragStart={(e) => handleDragStart(e, token)}
+                        onClick={() => onInsertToken(token)}
+                        title={`Arraste ou clique para inserir ${token}`}
+                        className="group flex w-full cursor-grab items-start gap-1.5 text-left transition-colors hover:text-primary active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 group-hover:text-foreground" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-xs font-medium">{cred.name}</span>
+                            <Badge variant="outline" className="h-4 shrink-0 px-1 text-[9px]">
+                              {cred.type}
+                            </Badge>
+                          </div>
+                          {mode !== 'SCRIPT_ONLY' && (
+                            <code className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
+                              {token}
+                            </code>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="flex flex-wrap gap-1 pl-5">
+                        {envKeys.map((envKey) => {
+                          const varToken = `$${envKey}`
+                          return (
+                            <button
+                              key={envKey}
+                              type="button"
+                              draggable={!disabled}
+                              disabled={disabled}
+                              onDragStart={(e) => handleDragStart(e, varToken)}
+                              onClick={() => onInsertToken(varToken)}
+                              title={`Inserir variável ${varToken}`}
+                              className="inline-flex cursor-grab items-center rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-foreground transition-colors hover:border-primary/50 hover:bg-accent active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {varToken}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                }
+
                 return (
                   <button
                     key={cred.id}
