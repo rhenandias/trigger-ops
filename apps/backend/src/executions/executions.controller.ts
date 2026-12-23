@@ -11,6 +11,7 @@ import {
   UpdateExecutionResolutionDto,
 } from './dto/execution-resolution.dto';
 import { PlaygroundExecuteDto } from './dto/playground-execute.dto';
+import { ExecutionMetricsService } from './execution-metrics.service';
 import { ExecutionsService } from './executions.service';
 
 @ApiTags('Executions')
@@ -20,6 +21,7 @@ import { ExecutionsService } from './executions.service';
 export class ExecutionsController {
   constructor(
     private readonly executionsService: ExecutionsService,
+    private readonly executionMetricsService: ExecutionMetricsService,
     private readonly channelsService: ChannelsService,
   ) {}
 
@@ -98,6 +100,35 @@ export class ExecutionsController {
   @ApiOperation({ summary: 'Remove (soft delete) múltiplas execuções selecionadas do histórico' })
   bulkRemove(@Body() dto: BulkExecutionIdsDto) {
     return this.executionsService.bulkRemove(dto.ids);
+  }
+
+  @Get('metrics')
+  @ApiQuery({ name: 'days', required: false, type: Number })
+  @ApiQuery({
+    name: 'sourceScope',
+    required: false,
+    description: "'all' | 'automations' | 'playground' | UUID de uma automação",
+  })
+  @ApiQuery({ name: 'timezone', required: false, type: String })
+  @ApiQuery({ name: 'excludeSkipped', required: false, enum: ['true', 'false'] })
+  @ApiOperation({
+    summary:
+      'Obtém métricas analíticas consolidadas do Trigger Ops (modelos, automações, artefatos, atenção/resolução e horários)',
+  })
+  getMetrics(
+    @Query('days') days?: string,
+    @Query('sourceScope') sourceScope?: string,
+    @Query('timezone') timezone?: string,
+    @Query('excludeSkipped') excludeSkipped?: string,
+  ) {
+    const parsedDays =
+      days !== undefined && days !== '' ? parseInt(days, 10) : undefined;
+    return this.executionMetricsService.getMetrics({
+      days: Number.isFinite(parsedDays) ? parsedDays : null,
+      sourceScope: sourceScope || 'all',
+      timezone,
+      excludeSkipped: excludeSkipped === 'false' ? false : true,
+    });
   }
 
   @Get(':id')
