@@ -82,7 +82,6 @@ import { usePersistedListFilters } from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
-  getCredentialEnvKeys,
   parseEnvTextToRows,
   type CredentialFieldSchema,
   type CredentialItem,
@@ -145,35 +144,6 @@ function renderCredentialTypeBadge(type: CredentialType, item?: CredentialItem) 
           )}
         </>
       )}
-      {type === 'CUSTOM_ENV' && item && (() => {
-        const envKeys = getCredentialEnvKeys(item)
-        if (envKeys.length === 0) return null
-        const visibleKeys = envKeys.slice(0, 3)
-        const remainingCount = envKeys.length - visibleKeys.length
-        return (
-          <>
-            {visibleKeys.map((envKey) => (
-              <Badge
-                key={envKey}
-                variant="secondary"
-                className="font-mono text-[10px]"
-                title={`Variável injetada: $${envKey}`}
-              >
-                {envKey}
-              </Badge>
-            ))}
-            {remainingCount > 0 && (
-              <Badge
-                variant="outline"
-                className="font-mono text-[10px] text-muted-foreground"
-                title={`Todas as variáveis (${envKeys.length}): ${envKeys.join(', ')}`}
-              >
-                +{remainingCount}
-              </Badge>
-            )}
-          </>
-        )
-      })()}
     </div>
   )
 }
