@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { CredentialCatalogDialog } from '@/components/credential-catalog-dialog'
+import { CustomEnvEditor } from '@/components/custom-env-editor'
 import { CredentialIntegrationIcon } from '@/lib/credential-catalog'
 import { BulkDeleteActionsMenu } from '@/components/bulk-actions-menu'
 import {
@@ -81,6 +82,8 @@ import { usePersistedListFilters } from '@/contexts/list-state-context'
 import { useRowSelection } from '@/hooks/use-row-selection'
 import {
   api,
+  getCredentialEnvKeys,
+  parseEnvTextToRows,
   type CredentialFieldSchema,
   type CredentialItem,
   type CredentialType,
@@ -142,6 +145,35 @@ function renderCredentialTypeBadge(type: CredentialType, item?: CredentialItem) 
           )}
         </>
       )}
+      {type === 'CUSTOM_ENV' && item && (() => {
+        const envKeys = getCredentialEnvKeys(item)
+        if (envKeys.length === 0) return null
+        const visibleKeys = envKeys.slice(0, 3)
+        const remainingCount = envKeys.length - visibleKeys.length
+        return (
+          <>
+            {visibleKeys.map((envKey) => (
+              <Badge
+                key={envKey}
+                variant="secondary"
+                className="font-mono text-[10px]"
+                title={`Variável injetada: $${envKey}`}
+              >
+                {envKey}
+              </Badge>
+            ))}
+            {remainingCount > 0 && (
+              <Badge
+                variant="outline"
+                className="font-mono text-[10px] text-muted-foreground"
+                title={`Todas as variáveis (${envKeys.length}): ${envKeys.join(', ')}`}
+              >
+                +{remainingCount}
+              </Badge>
+            )}
+          </>
+        )
+      })()}
     </div>
   )
 }
@@ -348,6 +380,24 @@ function renderDynamicField(field: CredentialFieldSchema, ctx: DynamicFieldRende
           </p>
         )}
       </div>
+    )
+  }
+
+  if (field.inputType === 'env_vars' || field.name === 'envText') {
+    return (
+      <CustomEnvEditor
+        key={field.name}
+        id={fieldId}
+        label={field.label}
+        required={field.required}
+        placeholder={field.placeholder}
+        helpText={field.helpText}
+        value={formFields[field.name] ?? ''}
+        disabled={!canEdit}
+        onChange={(nextVal) =>
+          setFormFields((prev) => ({ ...prev, [field.name]: nextVal }))
+        }
+      />
     )
   }
 
@@ -678,7 +728,11 @@ export function CredentialsPage() {
     setFormName(item.name)
     const initial: Record<string, string> = {}
     for (const [k, v] of Object.entries(item.metadata || {})) {
+      if (k === 'envKeys') continue
       initial[k] = String(v ?? '')
+    }
+    if (item.type === 'CUSTOM_ENV' && typeof item.envText === 'string') {
+      initial.envText = item.envText
     }
     setFormFields(initial)
     setRevealedSecrets({})
@@ -704,6 +758,20 @@ export function CredentialsPage() {
     for (const field of activeSchema.fields) {
       const visible = isFieldVisible(field, activeSchema.fields, formFields)
       const val = formFields[field.name] ?? field.defaultValue ?? ''
+      const isCustomEnvField = field.inputType === 'env_vars' || field.name === 'envText'
+
+      if (visible && isCustomEnvField) {
+        const parsedEnv = parseEnvTextToRows(val)
+        if (field.required && parsedEnv.length === 0) {
+          setSaving(false)
+          toastError('Informe ao menos uma variável no formato CHAVE=VALOR.')
+          document.getElementById(`field-${field.name}`)?.focus()
+          return
+        }
+        secrets[field.name] = val
+        continue
+      }
+
       if (visible && field.required && (!field.isSecret || !editing) && val.trim() === '') {
         setSaving(false)
         toastError(`Preencha o campo obrigatório "${field.label}".`)
@@ -1132,7 +1200,13 @@ export function CredentialsPage() {
 
       {/* Modal Expandido: Configurações e Teste de Conexão */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent
+          className={`max-h-[90vh] overflow-y-auto ${
+            (editing ? editing.type : formType) === 'CUSTOM_ENV'
+              ? 'sm:max-w-3xl'
+              : 'sm:max-w-2xl'
+          }`}
+        >
           <DialogHeader>
             <div className="flex items-center justify-between gap-2 pr-6">
               <div className="flex items-center gap-2.5">
