@@ -371,8 +371,19 @@ function escapeHtml(text: string): string {
 function formatSimpleMarkdownToHtml(text: string): string {
   const escaped = escapeHtml(text.trim() || 'Sem conteúdo retornado.');
   return escaped
+    .replace(
+      /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<div style="margin:12px 0;"><img src="$2" alt="$1" style="max-width:100%;height:auto;border-radius:8px;border:1px solid #e2e8f0;display:block;" /></div>',
+    )
+    .replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;font-weight:500;">$1</a>',
+    )
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code style="background:#f1f5f9;padding:1px 4px;border-radius:4px;font-family:monospace;font-size:13px;">$1</code>')
+    .replace(
+      /`([^`]+)`/g,
+      '<code style="background:#f1f5f9;padding:1px 4px;border-radius:4px;font-family:monospace;font-size:13px;">$1</code>',
+    )
     .replace(/\r?\n/g, '<br />');
 }
 

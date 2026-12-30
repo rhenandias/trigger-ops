@@ -458,6 +458,7 @@ export function buildArtifactsPromptContext(options?: {
   const extListFormatted = enabledRules.map((r) => `\`${r.ext}\` (${r.label})`).join(', ');
   const hasMd = enabledRules.some((r) => r.ext === '.md');
   const hasCsv = enabledRules.some((r) => r.ext === '.csv');
+  const hasPng = enabledRules.some((r) => r.ext === '.png');
 
   const lines: string[] = [
     '[Artefatos de Execução — Arquivos gerados em `$TRG_ARTIFACTS_DIR`]',
@@ -472,6 +473,11 @@ export function buildArtifactsPromptContext(options?: {
     lines.push(
       '2. **Relatórios técnicos em Markdown (`.md`):** utilize arquivos `.md` em `$TRG_ARTIFACTS_DIR` (ex.: `$TRG_ARTIFACTS_DIR/analise-detalhada.md`) para documentar análises aprofundadas, stack traces, queries executadas, diffs sugeridos e comparativos. Inicie com `# Título claro` (opcionalmente precedido de frontmatter YAML com `title:` e `summary:`).',
     );
+    if (hasPng) {
+      lines.push(
+        '   - **Gráficos e imagens embutidas no Markdown:** quando gerar imagens `.png` em `$TRG_ARTIFACTS_DIR` (ex.: com `python3` + `matplotlib`), referencie-as pelo nome relativo dentro do `.md` (ex.: `![Título do gráfico](./meu-grafico.png)`). O Trigger Ops converte automaticamente os caminhos relativos para a URL pública/servida da imagem ao coletar os artefatos.',
+      );
+    }
   } else {
     lines.push(
       '2. **Atenção:** a extensão `.md` está bloqueada no momento; não gere artefatos `.md`.',

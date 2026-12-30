@@ -140,6 +140,22 @@ export const DEFAULT_ATTACHMENT_EXTENSIONS: AttachmentExtensionRule[] = [
     isDefault: true,
   },
   {
+    ext: '.py',
+    label: 'Script Python',
+    mimeType: 'text/x-python',
+    isBinary: false,
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    ext: '.sh',
+    label: 'Script Shell (Bash)',
+    mimeType: 'text/x-shellscript',
+    isBinary: false,
+    enabled: true,
+    isDefault: true,
+  },
+  {
     ext: '.png',
     label: 'Imagem PNG',
     mimeType: 'image/png',

@@ -19,7 +19,11 @@ import { UserRole } from '../database/entities';
 import { ArtifactDownloadSource, ArtifactsService } from './artifacts.service';
 import { CreateManualArtifactDto, UpdateArtifactVisibilityDto } from './dto/artifact.dto';
 
-function sendArtifactDownload(res: Response, source: ArtifactDownloadSource) {
+function sendArtifactDownload(
+  res: Response,
+  source: ArtifactDownloadSource,
+  options?: { forceAttachment?: boolean },
+) {
   const asciiFallback = source.filename.replace(/[^\x20-\x7E]+/g, '_').replace(/["\\]/g, '_');
   const utf8Encoded = encodeURIComponent(source.filename);
   const mimeHeader = source.mimeType.startsWith('text/') ||
@@ -27,18 +31,32 @@ function sendArtifactDownload(res: Response, source: ArtifactDownloadSource) {
     source.mimeType === 'application/sql' ||
     source.mimeType === 'application/yaml' ||
     source.mimeType === 'application/xml' ||
-    source.mimeType === 'application/x-ndjson'
+    source.mimeType === 'application/x-ndjson' ||
+    source.mimeType === 'image/svg+xml'
     ? `${source.mimeType}; charset=utf-8`
     : source.mimeType;
+
+  const isInlineSafeImage =
+    !options?.forceAttachment &&
+    ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
+      source.mimeType.toLowerCase(),
+    );
+  const dispositionType = isInlineSafeImage ? 'inline' : 'attachment';
 
   res.setHeader('Content-Type', mimeHeader);
   res.setHeader('Content-Length', String(source.sizeBytes));
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
+    `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
   );
-  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader(
+    'Cache-Control',
+    isInlineSafeImage ? 'public, max-age=3600' : 'private, no-store',
+  );
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (isInlineSafeImage) {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  }
 
   if (source.stream) {
     source.stream.on('error', () => {
@@ -105,10 +123,13 @@ export class ArtifactsController {
   @ApiOperation({ summary: 'Faz o download direto do arquivo do artefato' })
   async download(
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Query('download') forceDownload: string | undefined,
     @Res() res: Response,
   ) {
     const source = await this.artifactsService.resolveDownloadById(id);
-    sendArtifactDownload(res, source);
+    sendArtifactDownload(res, source, {
+      forceAttachment: forceDownload === '1' || forceDownload === 'true',
+    });
   }
 
   @Get(':id')
@@ -143,13 +164,16 @@ export class PublicArtifactsController {
 
   @Get('artifacts/:token/download')
   @Header('X-Robots-Tag', 'noindex, nofollow')
-  @ApiOperation({ summary: 'Faz o download direto de um artefato público pelo token' })
+  @ApiOperation({ summary: 'Faz o download direto (ou exibição inline de imagem) de um artefato público pelo token' })
   async downloadPublicArtifact(
     @Param('token') token: string,
+    @Query('download') forceDownload: string | undefined,
     @Res() res: Response,
   ) {
     const source = await this.artifactsService.resolvePublicDownloadByToken(token);
-    sendArtifactDownload(res, source);
+    sendArtifactDownload(res, source, {
+      forceAttachment: forceDownload === '1' || forceDownload === 'true',
+    });
   }
 
   @Get('artifacts/:token')
