@@ -8,9 +8,9 @@ interface MarkdownViewerProps {
 
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = []
-  // Ordem: código inline, links, negrito+itálico, negrito, itálico
+  // Ordem: código inline, imagens, links, negrito+itálico, negrito, itálico
   const pattern =
-    /(`[^`\n]+`)|(\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\))|(\*\*\*([^*\n]+)\*\*\*)|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(\*([^*\n]+)\*)/g
+    /(`[^`\n]+`)|(!\[([^\]]*)\]\((https?:\/\/[^\s)]+|\/api\/[^\s)]+)(?:\s+"([^"]*)")?\))|(\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/api\/[^\s)]+|mailto:[^\s)]+)\))|(\*\*\*([^*\n]+)\*\*\*)|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(\*([^*\n]+)\*)/g
 
   let lastIndex = 0
   let match: RegExpExecArray | null
@@ -32,34 +32,48 @@ function renderInline(text: string): ReactNode[] {
         </code>,
       )
     } else if (match[2]) {
+      const alt = match[3] || ''
+      const src = match[4]
+      const title = match[5] || undefined
+      nodes.push(
+        <img
+          key={key++}
+          src={src}
+          alt={alt}
+          title={title}
+          loading="lazy"
+          className="my-2 inline-block max-h-[460px] max-w-full rounded-lg border bg-background object-contain"
+        />,
+      )
+    } else if (match[6]) {
       nodes.push(
         <a
           key={key++}
-          href={match[4]}
+          href={match[8]}
           target="_blank"
           rel="noopener noreferrer"
           className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
         >
-          {match[3]}
+          {match[7]}
         </a>,
       )
-    } else if (match[5]) {
+    } else if (match[9]) {
       nodes.push(
         <strong key={key++} className="font-semibold italic">
-          {renderInline(match[6])}
+          {renderInline(match[10])}
         </strong>,
       )
-    } else if (match[7]) {
-      const boldText = match[8] ?? match[9] ?? ''
+    } else if (match[11]) {
+      const boldText = match[12] ?? match[13] ?? ''
       nodes.push(
         <strong key={key++} className="font-semibold text-foreground">
           {renderInline(boldText)}
         </strong>,
       )
-    } else if (match[10]) {
+    } else if (match[14]) {
       nodes.push(
         <em key={key++} className="italic">
-          {renderInline(match[11])}
+          {renderInline(match[15])}
         </em>,
       )
     }
@@ -132,6 +146,36 @@ export function MarkdownViewer({ content, className }: MarkdownViewerProps) {
     // Divisor horizontal --- / *** / ___
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(<hr key={blockKey++} className="my-4 border-border" />)
+      i++
+      continue
+    }
+
+    // Imagem em bloco isolado ![alt](url "legenda opcional")
+    const blockImgMatch = trimmed.match(
+      /^!\[([^\]]*)\]\((https?:\/\/[^\s)]+|\/api\/[^\s)]+)(?:\s+"([^"]*)")?\)$/,
+    )
+    if (blockImgMatch) {
+      const alt = blockImgMatch[1] || ''
+      const src = blockImgMatch[2]
+      const caption = blockImgMatch[3] || alt
+      blocks.push(
+        <figure
+          key={blockKey++}
+          className="my-4 flex flex-col items-center justify-center gap-2 rounded-lg border bg-muted/20 p-3"
+        >
+          <img
+            src={src}
+            alt={alt}
+            loading="lazy"
+            className="max-h-[480px] max-w-full rounded-md bg-background object-contain"
+          />
+          {caption && (
+            <figcaption className="text-center text-xs text-muted-foreground">
+              {caption}
+            </figcaption>
+          )}
+        </figure>,
+      )
       i++
       continue
     }
@@ -277,6 +321,9 @@ export function MarkdownViewer({ content, className }: MarkdownViewerProps) {
       !lines[i].trim().startsWith('#') &&
       !lines[i].trim().startsWith('>') &&
       !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+|\/api\/[^\s)]+)(?:\s+"([^"]*)")?\)$/.test(
+        lines[i].trim(),
+      ) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i]) &&
       !(

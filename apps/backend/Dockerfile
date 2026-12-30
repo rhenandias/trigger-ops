@@ -17,6 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client \
     poppler-utils \
     python3 \
+    python3-matplotlib \
+    python3-pil \
+    fonts-dejavu-core \
     tar \
     unzip \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \

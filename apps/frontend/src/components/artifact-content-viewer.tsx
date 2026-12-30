@@ -33,8 +33,12 @@ export function getArtifactExtension(filename: string, explicitExt?: string): st
 }
 
 export function triggerArtifactDownload(downloadUrl: string, filename: string) {
+  const sep = downloadUrl.includes('?') ? '&' : '?'
+  const finalUrl = downloadUrl.includes('download=')
+    ? downloadUrl
+    : `${downloadUrl}${sep}download=1`
   const a = document.createElement('a')
-  a.href = downloadUrl
+  a.href = finalUrl
   a.download = filename
   a.rel = 'noopener noreferrer'
   document.body.appendChild(a)
