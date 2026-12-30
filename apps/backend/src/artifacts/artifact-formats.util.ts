@@ -129,7 +129,15 @@ export const DEFAULT_ARTIFACT_EXTENSIONS: ArtifactExtensionRule[] = [
     label: 'Imagem PNG',
     mimeType: 'image/png',
     isBinary: true,
-    enabled: false,
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    ext: '.svg',
+    label: 'Gráfico Vetorial SVG',
+    mimeType: 'image/svg+xml',
+    isBinary: false,
+    enabled: true,
     isDefault: true,
   },
   {

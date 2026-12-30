@@ -874,6 +874,93 @@ export class ArtifactsService {
           publicArtifactsToken: execution.publicArtifactsToken,
         });
       }
+
+      // Pós-processamento: resolve referências locais de imagens/arquivos em artefatos Markdown
+      // (ex.: ![Evolução](./grafico-evolucao.png) -> URL pública ou autenticada do artefato correspondente)
+      const mdArtifacts = savedArtifacts.filter(
+        (a) => !a.isBinary && this.extractExtension(a.filename) === '.md' && a.storagePath,
+      );
+      if (mdArtifacts.length > 0 && savedArtifacts.length > 1) {
+        const resolveSiblingUrl = (target: ExecutionArtifact): string =>
+          target.isPublic
+            ? this.buildPublicArtifactDownloadUrl(target.publicToken)
+            : `${this.getAppUrl()}/api/artifacts/${target.id}/download`;
+
+        const byRelative = new Map<string, ExecutionArtifact>();
+        const byBasename = new Map<string, ExecutionArtifact>();
+        for (const candidate of savedArtifacts) {
+          const normRel = candidate.filename.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+          byRelative.set(normRel, candidate);
+          const base = path.posix.basename(normRel);
+          if (!byBasename.has(base)) {
+            byBasename.set(base, candidate);
+          }
+        }
+
+        for (const mdArt of mdArtifacts) {
+          try {
+            const currentMd = await readFile(mdArt.storagePath!, 'utf8');
+            const mdDir = path.posix.dirname(mdArt.filename.replace(/\\/g, '/'));
+            let replaced = false;
+
+            const rewritten = currentMd.replace(
+              /(!?\[[^\]]*\])\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
+              (fullMatch, labelPart: string, rawTarget: string, titleAttr?: string) => {
+                const trimmedTarget = rawTarget.trim();
+                if (
+                  !trimmedTarget ||
+                  /^(https?:|mailto:|data:|#)/i.test(trimmedTarget) ||
+                  trimmedTarget.startsWith('/api/')
+                ) {
+                  return fullMatch;
+                }
+
+                const cleanRel = trimmedTarget
+                  .split(/[?#]/)[0]
+                  .replace(/\\/g, '/')
+                  .replace(/^file:\/\/\/tmp\/runs\/[^/]+\/artifacts\//i, '')
+                  .replace(/^\.\//, '');
+                if (!cleanRel) return fullMatch;
+
+                const joined = path.posix
+                  .normalize(mdDir && mdDir !== '.' ? `${mdDir}/${cleanRel}` : cleanRel)
+                  .replace(/^\.\//, '')
+                  .toLowerCase();
+
+                const matched =
+                  byRelative.get(joined) ??
+                  byRelative.get(cleanRel.toLowerCase()) ??
+                  byBasename.get(path.posix.basename(cleanRel).toLowerCase());
+
+                if (!matched || matched.id === mdArt.id) {
+                  return fullMatch;
+                }
+
+                replaced = true;
+                const resolvedUrl = resolveSiblingUrl(matched);
+                return titleAttr
+                  ? `${labelPart}(${resolvedUrl} "${titleAttr}")`
+                  : `${labelPart}(${resolvedUrl})`;
+              },
+            );
+
+            if (replaced && rewritten !== currentMd) {
+              const nextBuf = Buffer.from(rewritten, 'utf8');
+              await writeFile(mdArt.storagePath!, nextBuf, { mode: 0o600 });
+              await chmod(mdArt.storagePath!, 0o600);
+              mdArt.sizeBytes = nextBuf.byteLength;
+              await this.artifactsRepo.update(mdArt.id, { sizeBytes: nextBuf.byteLength });
+            }
+          } catch (rewriteErr) {
+            this.logger.warn(
+              `Falha ao resolver referências relativas no artefato Markdown ${mdArt.id}: ${
+                rewriteErr instanceof Error ? rewriteErr.message : String(rewriteErr)
+              }`,
+            );
+          }
+        }
+      }
+
       const namesList = savedArtifacts.map((a) => a.filename).join(', ');
       onLogLine?.(
         `[trigger-ops] ${savedArtifacts.length} artefato(s) coletado(s) e armazenado(s) no container (${namesList})${
